@@ -1,0 +1,5 @@
+1500.0 poke 20016fc8=dedededE 
+2500.0 shot hf1 
+2600.0 down OK 
+2680.0 up OK 
+3100.0 end x

@@ -1,0 +1,12 @@
+1500.0 down MENU 
+1580.0 up MENU 
+2200.0 down SAVE 
+2280.0 up SAVE 
+3000.0 shot e1 
+3100.0 down MENU 
+3180.0 up MENU 
+3600.0 shot e2 
+3700.0 down OK 
+3780.0 up OK 
+4600.0 shot e3 
+4700.0 end x

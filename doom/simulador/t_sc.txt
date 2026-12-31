@@ -1,0 +1,15 @@
+1500.0 down MENU 
+1580.0 up MENU 
+2200.0 down OK 
+2280.0 up OK 
+3000.0 shot sc1 
+3500.0 down MENU 
+3580.0 up MENU 
+4000.0 shot sc2 
+4100.0 down MENU 
+4180.0 up MENU 
+4600.0 shot sc3 
+4700.0 down OK 
+4780.0 up OK 
+5500.0 shot sc4 
+5600.0 end x

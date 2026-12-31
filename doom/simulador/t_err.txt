@@ -1,0 +1,4 @@
+3400.0 shot bad2 
+3500.0 down OK 
+3580.0 up OK 
+4500.0 end x
