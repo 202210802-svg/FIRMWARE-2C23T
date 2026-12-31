@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-// The measurement strip between the scope plot and the keys. The plot gives up
-// exactly the strip's height, so readings never cover a trace.
+// The scope's readings: rows of plain text over the foot of the picture. Views
+// with an axis down there (FFT, Bode) end above them instead.
 typedef struct {
     uint8_t cols;
     uint8_t rows;

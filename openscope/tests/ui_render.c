@@ -626,7 +626,7 @@ static void test_roll_damage(void) {
 }
 
 // Slow roll repaints only a damage rectangle. When a reading changes width
-// (here CH2 goes to CLIP) in the strip above the plot, the partial frame must
+// (here CH2 goes to CLIP) on the picture, the partial frame must
 // still equal a full one.
 static void test_roll_readings_change_width(void) {
     enum { FLAT_RAW = 10, POINTS = 168, TIMEBASE_ROLL = 21 };
@@ -641,7 +641,7 @@ static void test_roll_readings_change_width(void) {
     scope_ch_pos[0] = scope_ch_pos[1] = 0;
     scope_hide_traces = scope_math_mode = scope_fft_src = 0;
     ui.scope_cursor_mode = 0;
-    // Three readings per channel: two rows in the strip.
+    // Three readings per channel: two rows.
     scope_measure_visible = 1;
     scope_measure_mask[0] = scope_measure_mask[1] =
         (uint8_t)(scope_measure_bit(SCOPE_MEASURE_VPP) | scope_measure_bit(SCOPE_MEASURE_VMAX) |
@@ -702,50 +702,75 @@ static unsigned pixels_of(uint16_t color, unsigned x0, unsigned y0, unsigned x1,
     return n;
 }
 
-// Readings live in the strip: whatever is selected, every cell shows its label
-// and value, nothing reaches into the plot, and the plot takes the rest in
-// eight equal divisions.
-static void test_scope_strip_leaves_the_plot_free(void) {
+static uint16_t bare_frame[LCD_WIDTH * LCD_HEIGHT];
+
+// Readings are letters on the picture. Compared with the frame without them,
+// nothing changes outside their cells, no cell reaches the next one, and inside
+// a cell the picture stays in sight.
+static void check_reading_cells(unsigned cells) {
+    enum { SPILL = 1 }; // the dark edge of the letters
+    static uint8_t inside[LCD_WIDTH * LCD_HEIGHT];
+    memset(inside, 0, sizeof(inside));
+    for (unsigned i = 0; i < cells; ++i) {
+        scope_cell_t c = scope_strip_cell(i);
+        unsigned top = c.y - 4u, bottom = cells > 2u ? c.y + c.h + SCOPE_READOUT_DESCENT : PLOT_Y + PLOT_H, kept = 0;
+        if (bottom > PLOT_Y + PLOT_H) bottom = PLOT_Y + PLOT_H;
+        for (unsigned y = top; y < bottom; ++y) {
+            for (unsigned x = c.x - SPILL; x < c.x + c.w + SPILL; ++x) {
+                unsigned at = y * LCD_WIDTH + x;
+                inside[at] = 1;
+                kept += frame_buffer[at] == bare_frame[at];
+            }
+            if (cells > 2u) assert(frame_buffer[y * LCD_WIDTH + c.x + c.w - 2u] == bare_frame[y * LCD_WIDTH + c.x + c.w - 2u]);
+        }
+        assert(kept * 3u >= (bottom - top) * (c.w + 2u * SPILL));
+    }
+    // The keys below may name the measurement.
+    for (unsigned at = 0; at < LCD_WIDTH * (PLOT_Y + PLOT_H); ++at) assert(inside[at] || frame_buffer[at] == bare_frame[at]);
+}
+
+static void test_scope_readings_have_no_background(void) {
     setup_block_scope();
     ui.scope_cursor_mode = SCOPE_CURSOR_OFF;
     ui.scope_trigger_mode = SCOPE_TRIGGER_FREE;
-    for (unsigned n0 = 0; n0 <= SETTINGS_SCOPE_MAX_READOUTS; ++n0) {
-        for (unsigned n1 = 0; n1 <= SETTINGS_SCOPE_MAX_READOUTS; ++n1) {
-            scope_measure_mask[0] = (uint16_t)((1u << n0) - 1u);
-            scope_measure_mask[1] = (uint16_t)(((1u << n1) - 1u) << (SCOPE_MEASURE_COUNT - n1));
-            assert(scope_strip_cells() == n0 + n1);
-            assert(scope_plot_y() == PLOT_Y && scope_plot_h() % SCOPE_Y_DIVS == 0);
-            assert(scope_plot_h() + scope_strip_height((uint8_t)(n0 + n1)) == PLOT_H);
-            unsigned top = PLOT_Y + scope_plot_h();
-            for (unsigned keys = 0; keys < 2; ++keys) {
-                ui.softkeys_ms = keys ? 100 : 0;
+    // The channels' tags shrink beside the readings; keep them out of the way.
+    scope_ch_pos[0] = scope_ch_pos[1] = -40;
+    for (unsigned keys = 0; keys < 2; ++keys) {
+        ui.softkeys_ms = keys ? 100 : 0;
+        scope_measure_visible = 0;
+        render(UI_RENDER_MODE_CONTENT);
+        memcpy(bare_frame, frame_buffer, sizeof(bare_frame));
+        scope_measure_visible = 1;
+        for (unsigned n0 = 0; n0 <= SETTINGS_SCOPE_MAX_READOUTS; ++n0) {
+            for (unsigned n1 = 0; n1 <= SETTINGS_SCOPE_MAX_READOUTS; ++n1) {
+                scope_measure_mask[0] = (uint16_t)((1u << n0) - 1u);
+                scope_measure_mask[1] = (uint16_t)(((1u << n1) - 1u) << (SCOPE_MEASURE_COUNT - n1));
+                assert(scope_strip_cells() == n0 + n1);
+                // The picture keeps its full height, except where an axis is labelled.
+                assert(scope_plot_y() == PLOT_Y && scope_plot_h() == PLOT_H && PLOT_H % SCOPE_Y_DIVS == 0);
+                scope_fft_src = 4u;
+                assert(scope_plot_h() + scope_strip_height((uint8_t)(n0 + n1)) == PLOT_H && scope_plot_h() % SCOPE_Y_DIVS == 0);
+                scope_fft_src = 0;
                 render(UI_RENDER_SCOPE_FRAME);
                 assert(scope_readouts.count[0] == n0 && scope_readouts.count[1] == n1);
                 for (unsigned i = 0; i < n0 + n1; ++i) {
                     scope_cell_t c = scope_strip_cell(i);
-                    assert(c.y > top && c.y + c.h <= PLOT_Y + PLOT_H && c.x + c.w <= PLOT_X + PLOT_W);
+                    assert(c.y > scope_strip_top() && c.y + c.h <= PLOT_Y + PLOT_H && c.x + c.w <= PLOT_X + PLOT_W - 7);
                     assert(pixels_of(i < n0 ? C_CH1 : C_CH2, c.x, c.y, c.x + c.w, c.y + c.h));
                     assert(pixels_of(D_TEXT, c.x, c.y, c.x + c.w, c.y + c.h));
-                    // The next cell's reading starts after this one ends.
-                    for (unsigned y = top + 1u; y < PLOT_Y + PLOT_H; ++y)
-                        assert(brightness(frame_buffer[y * LCD_WIDTH + c.x + c.w - 1u]) < brightness(S_RIM));
                 }
-                // Text on the plot's last rows would come from the strip.
-                assert(!pixels_of(D_TEXT, 0, top - 3u, LCD_WIDTH, top));
+                check_reading_cells(n0 + n1);
             }
         }
+        // The widest values still fit their cells, with fewer decimals if need be.
+        scope_measure_mask[0] = scope_measure_mask[1] = 0xFFu;
+        render(UI_RENDER_SCOPE_FRAME);
+        for (unsigned ch = 0; ch < 2; ++ch)
+            for (unsigned i = 0; i < 8; ++i) strcpy(scope_readouts.row[ch][i].value, "-388.888 V");
+        lcd_render(ui_render_dispatch, 0);
+        check_reading_cells(16);
     }
-    // The widest values still fit their cells, with fewer decimals if need be.
-    scope_measure_mask[0] = scope_measure_mask[1] = 0xFFu;
-    render(UI_RENDER_SCOPE_FRAME);
-    for (unsigned ch = 0; ch < 2; ++ch)
-        for (unsigned i = 0; i < 8; ++i) strcpy(scope_readouts.row[ch][i].value, "-388.888 V");
-    lcd_render(ui_render_dispatch, 0);
-    for (unsigned i = 0; i < 16; ++i) {
-        scope_cell_t c = scope_strip_cell(i);
-        for (unsigned y = c.y; y < c.y + c.h; ++y)
-            assert(brightness(frame_buffer[y * LCD_WIDTH + c.x + c.w - 1u]) < brightness(S_RIM));
-    }
+    scope_ch_pos[0] = scope_ch_pos[1] = 0;
     ui.softkeys_ms = 0;
 }
 
@@ -798,7 +823,7 @@ static void test_picture_matches_the_graticule(void) {
             }
             for (unsigned d = 1; d < SCOPE_Y_DIVS; ++d) {
                 unsigned y = PLOT_Y + d * div;
-                assert(pixels_of(d == SCOPE_Y_DIVS / 2 ? axis : line, 24, y, 152, y + 1u) >= 62u);
+                assert(pixels_of(d == SCOPE_Y_DIVS / 2 ? axis : line, 104, y, 152, y + 1u) >= 22u); // right of a reading
             }
             // Cursors run over the same ten divisions.
             assert(scope_cursor_px(0, PLOT_X, PLOT_W) == 0 && scope_cursor_px(255, PLOT_X, PLOT_W) == PLOT_W - 1);
@@ -1050,7 +1075,7 @@ int main(void) {
     test_dense_trace();
     test_roll_damage();
     test_roll_readings_change_width();
-    test_scope_strip_leaves_the_plot_free();
+    test_scope_readings_have_no_background();
     test_trigger_tag_stays_in_plot();
     test_picture_matches_the_graticule();
     test_scope_status_scale();

@@ -27,7 +27,7 @@ static void test_graticule(void) {
             int cx = LCD_WIDTH / 2, cy = TOP + h / 2;
             assert(div_x * SCOPE_X_DIVS == LCD_WIDTH && div_y * SCOPE_Y_DIVS == h);
             memset(frame_buffer, 0xff, sizeof(frame_buffer));
-            scope_grid_draw(theme, TOP, h, 1);
+            scope_grid_draw(theme, TOP, h, h);
             for (int y = 0; y < (int)LCD_HEIGHT; ++y) {
                 for (int x = 0; x < (int)LCD_WIDTH; ++x) {
                     int dx = abs(x - cx), dy = abs(y - cy);
@@ -73,7 +73,7 @@ static void test_graticule(void) {
 static void draw_picture(void *ctx) {
     const scope_column_t *columns = ctx;
     scope_column_t extent = scope_trace_extent(columns, LCD_WIDTH, 25, 198);
-    scope_grid_draw(SCOPE_GRID_BLUE, 24, 176, 1);
+    scope_grid_draw(SCOPE_GRID_BLUE, 24, 176, 176);
     scope_trace_fill(columns, LCD_WIDTH, 0, extent, C_CH1);
     scope_trace_draw(columns, LCD_WIDTH, 0, 25, 198, C_CH1);
 }

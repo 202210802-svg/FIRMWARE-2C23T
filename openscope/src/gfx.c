@@ -499,7 +499,7 @@ int16_t gfx_text_glow(int16_t x, int16_t y, const lcd_font_t *font, const char *
 
 int16_t gfx_text_shadow(int16_t x, int16_t y, const lcd_font_t *font, const char *text, uint16_t fg) {
     if (!lcd_collecting()) {
-        text_ink = 9;
+        text_ink = 14;
         for (int8_t d = -1; d <= 1; d = (int8_t)(d + 2)) {
             gfx_text((int16_t)(x + d), y, font, text, 0, 0);
             gfx_text(x, (int16_t)(y + d), font, text, 0, 0);

@@ -19,9 +19,10 @@ typedef enum {
 // The colours a theme draws its division lines and its centre axes with.
 uint16_t scope_grid_line_color(uint8_t theme);
 uint16_t scope_grid_axis_color(uint8_t theme);
-// Rows y..y+h-1 of the plot. h is a multiple of SCOPE_Y_DIVS, so that every
-// division has the same whole number of rows; without `lines` only the light.
-void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint8_t lines);
+// The light over rows y..y+h-1, and the division lines over the first lines_h
+// of them (0: none). lines_h is a multiple of SCOPE_Y_DIVS, so that every
+// division has the same whole number of rows.
+void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint16_t lines_h);
 // Pixels from the centre axis to the n-th subdivision, across and down.
 uint16_t scope_subdiv_x(uint8_t n);
 uint16_t scope_subdiv_y(uint8_t n, uint16_t h);

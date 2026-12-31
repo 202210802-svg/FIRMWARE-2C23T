@@ -72,10 +72,10 @@ static void light_rows(const theme_t *theme, uint8_t phase, uint16_t out[LEVELS]
     }
 }
 
-void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint8_t lines) {
+void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint16_t lines_h) {
     const theme_t *t = theme_for(theme);
-    int16_t cy = (int16_t)(y + h / 2u);
-    int16_t div_h = (int16_t)(h / SCOPE_Y_DIVS);
+    int16_t cy = (int16_t)(y + lines_h / 2u), light_cy = (int16_t)(y + h / 2u);
+    int16_t div_h = (int16_t)(lines_h / SCOPE_Y_DIVS);
     uint16_t light[LEVELS][4];
 
     if (lcd_collecting()) {
@@ -90,7 +90,8 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint8_t lines) {
             int16_t dy = (int16_t)(py - cy), ay = dy < 0 ? (int16_t)-dy : dy;
             uint8_t on = (dy & 3) < 2; // dashes two on, two off, counted from the centre
             if (!p) continue;
-            uint32_t far = (uint32_t)(ay * ay) * (WEIGHT_Y * 4u * LEVELS) / ((uint32_t)h * h);
+            int32_t ly = py - light_cy;
+            uint32_t far = (uint32_t)(ly * ly) * (WEIGHT_Y * 4u * LEVELS) / ((uint32_t)h * h);
             for (int16_t x = x0; x <= x1;) {
                 int32_t dx = (x & ~3) + 2 - CENTER_X;
                 uint32_t level = ((uint32_t)(dx * dx) * (WEIGHT_X * LEVELS * 4u / LCD_WIDTH) / LCD_WIDTH + far) >> 8;
@@ -100,7 +101,7 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint8_t lines) {
                     ++x;
                 } while ((x & 3) && x <= x1);
             }
-            if (!lines) continue;
+            if (row >= lines_h) continue;
 
             // Division lines. The centre axes are solid and carry the subdivisions.
             if (!dy) {
@@ -121,8 +122,8 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint8_t lines) {
                     if (CENTER_X + off >= x0 && CENTER_X + off <= x1) p[CENTER_X + off - x0] = t->axis;
                 }
             }
-            uint8_t n = (uint8_t)(((uint32_t)ay * (SCOPE_Y_DIVS * SCOPE_SUBDIVS) + h / 2u) / h);
-            int16_t reach = n && scope_subdiv_y(n, h) == (uint16_t)ay ? 2 : 0;
+            uint8_t n = (uint8_t)(((uint32_t)ay * (SCOPE_Y_DIVS * SCOPE_SUBDIVS) + lines_h / 2u) / lines_h);
+            int16_t reach = n && scope_subdiv_y(n, lines_h) == (uint16_t)ay ? 2 : 0;
             for (int16_t x = (int16_t)(CENTER_X - reach); x <= CENTER_X + reach; ++x) {
                 if (x >= x0 && x <= x1) p[x - x0] = t->axis;
             }

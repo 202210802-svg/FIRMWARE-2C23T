@@ -459,9 +459,8 @@ static uint8_t scope_math_op = 0; // 0 = A+B, 1 = A-B, 2 = B-A
 static uint8_t scope_fft_src = 0; // 0 = OFF, 1 = CH1, 2 = CH2, 3 = XY MODE, 4 = BODE
 static uint8_t scope_fft_window = 0;  // 0 = HANN, 1 = HAMMING, 2 = BLACKMAN, 3 = RECTANGLE
 static uint8_t scope_fft_display = 0; // 0 = NORMAL, 1 = AVERAGING, 2 = MAX HOLD
-// The plot runs from edge to edge between the header and the keys. PLOT_H is its
-// height without a measurement strip; drawing code asks scope_plot_h() for the
-// part the strip below it leaves.
+// The plot runs from edge to edge between the header and the keys. Drawing code
+// asks scope_plot_h(): FFT and Bode end above the readings.
 enum { PLOT_X = 0, PLOT_Y = 24, PLOT_W = LCD_WIDTH, PLOT_H = 176 };
 // The FFT view: dB labels left of the spectrum, the peak above, hertz below.
 enum {
@@ -1923,7 +1922,7 @@ static void ui_draw_fft_view(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh)
     uint8_t prev = (uint8_t)bottom;
     float held = 0.0f;
 
-    scope_grid_draw(ui_settings.scope_grid, gy, gh, 0);
+    scope_grid_draw(ui_settings.scope_grid, gy, PLOT_H, 0);
     if (lcd_collecting()) return; // the background already marks the whole view
     fft_draw_axes(gx, x0, top, h, (uint32_t)(500000000.0f / scope_sample_interval_ns() + 0.5f));
 
@@ -2873,8 +2872,8 @@ static const char *scope_h_pos_label(void) {
     return label;
 }
 
-// Readings the strip has room for; independent of whether a frame is there yet,
-// so the plot does not jump when the first one arrives.
+// Readings on the picture; independent of whether a frame is there yet, so that
+// nothing jumps when the first one arrives.
 static uint8_t scope_strip_cells(void) {
     uint8_t cells = 0;
     if (SCOPE_UI_SAFE_STUB || !scope_measure_visible) return 0;
@@ -2888,9 +2887,16 @@ static uint16_t scope_plot_y(void) {
     return PLOT_Y;
 }
 
-// Always whole rows per division: see scope_strip_height().
+// First row of the readings.
+static uint16_t scope_strip_top(void) {
+    return (uint16_t)(PLOT_Y + PLOT_H - scope_strip_height(scope_strip_cells()));
+}
+
+// Traces have the whole picture and the readings lie on them. FFT and Bode keep
+// their labels clear. Always whole rows per division: see scope_strip_height().
 static uint16_t scope_plot_h(void) {
-    return (uint16_t)(PLOT_H - scope_strip_height(scope_strip_cells()));
+    uint8_t labelled = scope_fft_view() || (scope_fft_src == 4u && ui.scope_display == SCOPE_DISPLAY_YT);
+    return labelled ? (uint16_t)(scope_strip_top() - PLOT_Y) : PLOT_H;
 }
 
 static uint16_t scope_visible_grid_height(void) {
@@ -5906,14 +5912,19 @@ static void draw_scope_keys(void) {
 
 // The cell of one reading: CH1's come first, then CH2's.
 typedef struct { uint16_t x, y, w, h; } scope_cell_t;
+enum { SCOPE_READOUT_DESCENT = 5 }; // the tail of a letter reaches below its row, with its dark edge
 
 static scope_cell_t scope_strip_cell(unsigned index) {
+    // The edges belong to the pointers, the middle to the axis: an even number
+    // of columns leaves it free.
+    enum { INSET = 7, AXIS = 3, WIDTH = PLOT_W - 2 * INSET };
     uint8_t cells = scope_strip_cells();
     scope_strip_t s = scope_strip_layout(cells);
-    unsigned col = index % s.cols, x0 = PLOT_W * col / s.cols;
-    unsigned top = PLOT_Y + scope_plot_h() + (scope_strip_height(cells) - s.rows * s.row_h + 1u) / 2u;
-    return (scope_cell_t){(uint16_t)(PLOT_X + x0), (uint16_t)(top + index / s.cols * s.row_h),
-                          (uint16_t)(PLOT_W * (col + 1u) / s.cols - x0), s.row_h};
+    unsigned col = index % s.cols, shift = s.cols % 2u ? 0u : AXIS;
+    unsigned width = (WIDTH - 2u * shift) / s.cols, x0 = width * col + (col >= s.cols / 2u ? 2u * shift : 0u);
+    unsigned top = scope_strip_top() + (scope_strip_height(cells) - s.rows * s.row_h + 1u) / 2u;
+    return (scope_cell_t){(uint16_t)(PLOT_X + INSET + x0), (uint16_t)(top + index / s.cols * s.row_h),
+                          (uint16_t)width, s.row_h};
 }
 
 // One or two readings have room for a large number.
@@ -5926,27 +5937,23 @@ static int16_t scope_large_value(int16_t x, int16_t y, const char *value, uint8_
     }
     number[n] = 0;
     if (value[n] != ' ' || !dmm_text_is_number(number)) {
-        if (draw) gfx_text(x, (int16_t)(y + 2), &font_medium, value, D_TEXT, S_SHELF_LO);
+        if (draw) gfx_text_shadow(x, (int16_t)(y + 2), &font_medium, value, D_TEXT);
         return (int16_t)(x + (int16_t)gfx_text_width(&font_medium, value));
     }
-    if (draw) gfx_text(x, y, &font_stat, number, D_TEXT, S_SHELF_LO);
+    if (draw) gfx_text_shadow(x, y, &font_stat, number, D_TEXT);
     x = (int16_t)(x + (int16_t)gfx_text_width(&font_stat, number) + 4);
-    if (draw) gfx_text(x, (int16_t)(y + 2), &font_medium, value + n + 1, D_SUB, S_SHELF_LO);
+    if (draw) gfx_text_shadow(x, (int16_t)(y + 2), &font_medium, value + n + 1, D_SUB);
     return (int16_t)(x + (int16_t)gfx_text_width(&font_medium, value + n + 1));
 }
 
-// Readings below the plot as plain text, each label in its channel's colour. A
-// value too wide for its cell takes the small type first and then fewer decimals.
+// Readings as plain text on the picture, with nothing behind them but the dark
+// edge of the letters; each label has its channel's colour. A value too wide for
+// its cell takes the small type first and then fewer decimals.
 static void draw_scope_measure_strip(void) {
-    enum { LABEL_GAP = 4, INSET = 7 };
+    enum { LABEL_GAP = 4, CELL_GAP = 3 };
     uint8_t cells = scope_strip_cells();
-    uint16_t top = (uint16_t)(PLOT_Y + scope_plot_h()), height = scope_strip_height(cells);
 
-    if (!height) return;
-    gfx_card(PLOT_X, (int16_t)top, PLOT_W, height, 0, S_SHELF_HI, S_SHELF_LO);
-    gfx_fade(PLOT_X, (int16_t)top, PLOT_W, 1, S_RIM, 200, 200);
-    if (cells == 2u) gfx_fade(PLOT_X + PLOT_W / 2, (int16_t)(top + 7u), 1, (uint16_t)(height - 13u), S_RIM, 220, 220);
-    if (!scope_frame_valid) return;
+    if (!cells || !scope_frame_valid) return;
 
     scope_strip_t s = scope_strip_layout(cells);
     unsigned index = 0;
@@ -5959,13 +5966,13 @@ static void draw_scope_measure_strip(void) {
             uint16_t label_w = gfx_text_width(&font_small, label), color = ch ? C_CH2 : C_CH1;
             const lcd_font_t *font = s.dense ? &font_small : &font_medium;
             char value[sizeof(row->value)];
-            uint16_t room = (uint16_t)(cell.w - label_w - LABEL_GAP - (s.cols > 3u ? INSET + 2 : 2 * INSET));
-            int16_t x = (int16_t)(cell.x + INSET);
+            uint16_t room = (uint16_t)(cell.w - label_w - LABEL_GAP - CELL_GAP);
+            int16_t x = (int16_t)cell.x;
 
             if (cells <= 2u) {
                 // The second one ends at the right edge.
-                if (index) x = (int16_t)(cell.x + cell.w - INSET - label_w - LABEL_GAP - scope_large_value(0, 0, row->value, 0));
-                x = gfx_text(x, (int16_t)(cell.y + 1u), &font_small, label, color, S_SHELF_LO);
+                if (index) x = (int16_t)(cell.x + cell.w - label_w - LABEL_GAP - scope_large_value(0, 0, row->value, 0));
+                x = gfx_text_shadow(x, (int16_t)(cell.y + 1u), &font_small, label, color);
                 scope_large_value((int16_t)(x + LABEL_GAP), (int16_t)(cell.y - 3), row->value, 1);
                 continue;
             }
@@ -5973,9 +5980,9 @@ static void draw_scope_measure_strip(void) {
             if (gfx_text_width(font, value) > room) font = &font_small;
             while (gfx_text_width(font, value) > room && scope_strip_shorten(value)) {
             }
-            x = gfx_text(x, (int16_t)(cell.y + (s.dense ? 0u : 2u)), &font_small, label, color, S_SHELF_LO);
-            gfx_text((int16_t)(x + LABEL_GAP), (int16_t)(cell.y + (font == &font_small && !s.dense ? 2u : 0u)),
-                     font, value, D_TEXT, S_SHELF_LO);
+            x = gfx_text_shadow(x, (int16_t)(cell.y + (s.dense ? 0u : 2u)), &font_small, label, color);
+            gfx_text_shadow((int16_t)(x + LABEL_GAP), (int16_t)(cell.y + (font == &font_small && !s.dense ? 2u : 0u)),
+                            font, value, D_TEXT);
         }
     }
 }
@@ -6035,12 +6042,20 @@ static int16_t scope_channel_center(int16_t base, uint8_t ch2) {
     return (int16_t)(base + (int16_t)pos);
 }
 
-// A channel's number on a tag whose tip points at its zero line.
+// A channel's number on a tag whose tip points at its zero line. Beside the
+// readings only the tip is left, in the free margin.
 static void draw_scope_channel_tag(int16_t y, uint8_t ch, uint8_t strong) {
-    enum { HALF = 6, BODY = 11 };
+    enum { HALF = 6, BODY = 11, TIP = 5 };
     uint16_t color = scope_channel_color((uint8_t)(ch + 1u));
     char label[2] = {(char)('1' + ch), 0};
 
+    if (y + HALF >= (int16_t)scope_strip_top()) {
+        for (int8_t dy = -TIP; dy <= TIP; ++dy) {
+            uint8_t len = (uint8_t)(TIP + 1 - (dy < 0 ? -dy : dy));
+            lcd_rect(PLOT_X, (uint16_t)(y + dy), len, 1, strong ? D_TEXT : color);
+        }
+        return;
+    }
     for (int8_t dy = -HALF - 1; dy <= HALF + 1; ++dy) {
         uint8_t mag = (uint8_t)(dy < 0 ? -dy : dy);
         if (strong) lcd_rect(PLOT_X, (uint16_t)(y + dy), (uint16_t)(BODY + 2 + HALF - (mag ? mag - 1 : 0)), 1, D_TEXT);
@@ -6166,6 +6181,7 @@ static void draw_scope_trigger_line(uint16_t gx, uint16_t gy, uint16_t gw, uint1
         lcd_rect((uint16_t)(gx + gw - len), (uint16_t)(y + dy), len, 1, color);
     }
     text_y = (int16_t)(y < (int16_t)(gy + 2u + TEXT_H) ? y + 3 : y - TEXT_H);
+    if (text_y + TEXT_H > (int16_t)scope_strip_top()) text_y = (int16_t)(scope_strip_top() - TEXT_H);
     scope_pretty_value(scope_trigger_level_label(), pretty, sizeof(pretty));
     x = (int16_t)(gx + gw - POINTER - 4u - gfx_text_width(&font_small, pretty));
     gfx_text_shadow(x, text_y, &font_small, pretty, color);
@@ -6326,7 +6342,12 @@ static void draw_scope_cursors(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t g
             uint16_t top = bode && ui.scope_cursor_mode == SCOPE_CURSOR_LEVEL && i ? (uint16_t)(gy + gh) : gy;
             uint16_t y = scope_cursor_px(scope_cursor_y[i], top, gh);
             lcd_rect(gx, y, gw, 1, color);
-            gfx_text_shadow((int16_t)(gx + 22u), (int16_t)(y > gy + 15u ? y - 14u : y + 2u), &font_small, names[name][i], color);
+            int16_t text_x = (int16_t)(gx + 22u), text_y = (int16_t)(y > gy + 15u ? y - 14u : y + 2u);
+            if (text_y + 15 > (int16_t)scope_strip_top()) { // side by side above the readings
+                text_x = (int16_t)(text_x + i * 24);
+                text_y = (int16_t)(scope_strip_top() - 15u);
+            }
+            gfx_text_shadow(text_x, text_y, &font_small, names[name][i], color);
         }
     }
 }
@@ -6478,8 +6499,8 @@ static int roll_x(int i) {
     return PLOT_X + i * PLOT_W / SCOPE_SLOW_ROLL_MAX_POINTS;
 }
 
-// Readings whose value changed join the damage. Another set of readings can
-// resize the strip, and the plot with it, so that redraws everything.
+// Readings whose value changed join the damage, with the dark edge of their
+// letters. Another set of readings moves them all, so that redraws everything.
 static void scope_include_changed_measurements(void) {
     unsigned index = 0;
     if (scope_readouts.layout_changed) scope_partial = 0;
@@ -6487,11 +6508,13 @@ static void scope_include_changed_measurements(void) {
         for (unsigned i = 0; i < scope_readouts.count[ch]; ++i, ++index) {
             if (!(scope_readouts.changed[ch] & scope_measure_bit(scope_readouts.row[ch][i].measure))) continue;
             scope_cell_t cell = scope_strip_cell(index);
-            if (scope_strip_cells() <= 2u) { // the large value fills the strip
-                cell.y = (uint16_t)(PLOT_Y + scope_plot_h());
+            if (scope_strip_cells() <= 2u) { // the large value fills the whole height
+                cell.y = scope_strip_top();
                 cell.h = scope_strip_height(scope_strip_cells());
             }
-            scope_damage_add(cell.x, cell.y, cell.x + cell.w - 1, cell.y + cell.h - 1);
+            int foot = cell.y + cell.h + SCOPE_READOUT_DESCENT - 1;
+            if (foot > PLOT_Y + PLOT_H - 1) foot = PLOT_Y + PLOT_H - 1;
+            scope_damage_add(cell.x - 1, cell.y - 1, cell.x + cell.w, foot);
         }
     }
 }
@@ -6579,7 +6602,7 @@ static void scope_yt_prepare_damage(void) {
     uint8_t can_reuse = scope_partial;
     if (scope_measure_visible) scope_include_changed_measurements();
     if (can_reuse && !scope_partial) {
-        // Strip and plot share the space between the header and the keys.
+        // Everything between the header and the keys.
         scope_damage = (scope_damage_rect_t){PLOT_X, PLOT_Y, PLOT_X + PLOT_W - 1, PLOT_Y + PLOT_H - 1};
         scope_partial = 1;
     }
@@ -6769,7 +6792,7 @@ static void draw_scope_immersive(void) {
     scope_sanitize_state();
     int16_t ch1_center = scope_channel_center((int16_t)(gy + gh / 2u - 30u), 0);
     int16_t ch2_center = scope_channel_center((int16_t)(gy + gh / 2u + 34u), 1);
-    scope_grid_draw(ui_settings.scope_grid, gy, gh, 1);
+    scope_grid_draw(ui_settings.scope_grid, gy, gh, gh);
     if (ui.scope_display == SCOPE_DISPLAY_XY) {
         draw_scope_xy(gx, gy, gw, gh, D_SCOPE);
     } else {
@@ -6796,11 +6819,10 @@ static void draw_scope_immersive(void) {
     return;
 #endif
 
-    draw_scope_measure_strip();
     if (scope_frame_valid && scope_fft_view()) {
         ui_draw_fft_view(gx, gy, gw, gh);
     } else {
-        scope_grid_draw(ui_settings.scope_grid, gy, gh, 1);
+        scope_grid_draw(ui_settings.scope_grid, gy, PLOT_H, gh);
         if (scope_frame_valid || !scope_hw_enabled() || scope_fft_src == 4u) {
             draw_scope_plot(gx, gy, gw, gh);
         } else {
@@ -6808,6 +6830,7 @@ static void draw_scope_immersive(void) {
                             scope_hw_ready() ? "Waiting for trigger" : "Starting FPGA", D_SUB, D_BG);
         }
     }
+    draw_scope_measure_strip();
 
     if (!scope_partial) {
         if (!softkeys_visible()) draw_scope_keys();
