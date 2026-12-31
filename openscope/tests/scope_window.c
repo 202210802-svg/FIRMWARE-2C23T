@@ -284,6 +284,36 @@ static void test_hw4_capture_edges(void) {
 }
 #endif
 
+// Without zoom the screen has more columns than samples. A slope is a straight
+// line between them, an edge and a pulse stay as steep as they were sampled.
+static void test_smooth_samples(void) {
+    enum { WIDTH = 320, COUNT = 251 };
+    static const uint8_t shapes[][8] = { // eight samples in the middle of a level line
+        {100, 100, 100, 160, 160, 160, 160, 160}, // edge
+        {100, 100, 100, 200, 100, 100, 100, 100}, // pulse
+        {100, 112, 124, 136, 148, 160, 172, 184}, // slope
+        {100, 100, 103, 106, 110, 106, 104, 100}, // small steps
+    };
+    scope_plot_window_t w = {.start = SCOPE_SAMPLE_COUNT - 100u, .count = COUNT}; // across the ring's end
+    setup();
+    for (unsigned ch = 0; ch < 2u; ++ch) {
+        for (unsigned shape = 0; shape < sizeof(shapes) / sizeof(shapes[0]); ++shape) {
+            for (unsigned i = 0; i < COUNT; ++i) {
+                unsigned k = i < 96u ? 0u : i > 103u ? 7u : i - 96u;
+                scope_samples[2u * ((w.start + i) & (SCOPE_SAMPLE_COUNT - 1u)) + ch] = shapes[shape][k];
+            }
+            for (unsigned x = 0; x <= WIDTH; ++x) {
+                unsigned at = x * (COUNT - 1u), i = at / WIDTH, part = at % WIDTH;
+                int a = scope_samples[2u * ((w.start + i) & (SCOPE_SAMPLE_COUNT - 1u)) + ch];
+                int b = part ? scope_samples[2u * ((w.start + i + 1u) & (SCOPE_SAMPLE_COUNT - 1u)) + ch] : a;
+                int line = (int)((a * (int)(WIDTH - part) + b * (int)part + WIDTH / 2) / WIDTH);
+                assert(scope_plot_raw(w, (uint16_t)x, (uint8_t)ch, WIDTH, RAW_SMOOTH) == (shape < 2u ? a : line));
+                assert(scope_plot_raw(w, (uint16_t)x, (uint8_t)ch, WIDTH, RAW_ZOOMED) == a); // USB sends samples
+            }
+        }
+    }
+}
+
 static void test_held_window_bounds(void) {
     setup();
     ui.running = 0;
@@ -339,6 +369,7 @@ int main(void) {
     test_incomplete_trigger_windows();
     test_auto_sweep();
     test_window_bounds();
+    test_smooth_samples();
     test_held_window_bounds();
 #if HW_TARGET_HW40
     test_hw4_capture_edges();

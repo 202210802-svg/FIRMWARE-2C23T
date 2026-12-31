@@ -1919,26 +1919,24 @@ static void ui_draw_fft_view(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh)
     uint16_t x0 = (uint16_t)(gx + FFT_LEFT), top = (uint16_t)(gy + FFT_HEAD);
     uint16_t bottom = (uint16_t)(gy + gh - FFT_FOOT), h = (uint16_t)(bottom - top);
     scope_column_t columns[FFT_COLUMNS];
-    uint8_t prev = (uint8_t)bottom;
-    float held = 0.0f;
+    unsigned done = 0; // the last column that holds a bin; the line starts on the axis
 
     scope_grid_draw(ui_settings.scope_grid, gy, PLOT_H, 0);
     if (lcd_collecting()) return; // the background already marks the whole view
     fft_draw_axes(gx, x0, top, h, (uint32_t)(500000000.0f / scope_sample_interval_ns() + 0.5f));
 
     for (unsigned i = 0; i < FFT_COLUMNS; ++i) {
-        // With fewer bins than columns a bin is as wide as its share of the axis.
-        if (fft_history[i] > 0.0f || fft_result.size / 2u >= FFT_COLUMNS) held = fft_history[i];
-        float ratio = fft_result.amplitude > 0.0f ? held / fft_result.amplitude : 0.0f;
+        // With fewer bins than columns a straight line joins them.
+        columns[i] = i ? SCOPE_COLUMN_EMPTY : (scope_column_t){(uint8_t)bottom, (uint8_t)bottom};
+        if (fft_history[i] <= 0.0f && fft_result.size / 2u < FFT_COLUMNS) continue;
+        float ratio = fft_result.amplitude > 0.0f ? fft_history[i] / fft_result.amplitude : 0.0f;
         float below_db = ratio > 0.0f ? -8.6858896f * fast_ln(ratio) : (float)FFT_SPAN_DB;
-        uint8_t y;
         if (below_db < 0.0f) below_db = 0.0f;
         if (below_db > (float)FFT_SPAN_DB) below_db = (float)FFT_SPAN_DB;
-        y = (uint8_t)(top + (uint16_t)(below_db * h / FFT_SPAN_DB + 0.5f));
-        if (!i) prev = y;
-        columns[i].top = y < prev ? y : prev;
-        columns[i].bottom = y < prev ? prev : y;
-        prev = y;
+        uint8_t y = (uint8_t)(top + (uint16_t)(below_db * h / FFT_SPAN_DB + 0.5f));
+        columns[i] = (scope_column_t){y, y};
+        scope_trace_join(columns, (int16_t)done, columns[done].top, (int16_t)i, y);
+        done = i;
     }
     // Columns resting on the axis are the absence of a signal, not a line.
     scope_trace_draw(columns, FFT_COLUMNS, (int16_t)x0, (int16_t)top, (int16_t)(bottom - 1u), color);
@@ -2399,19 +2397,15 @@ static void ui_draw_bode(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
         // One column per pixel, straight between the measured frequencies.
         scope_column_t gain[LCD_WIDTH], phase[LCD_WIDTH];
         uint16_t count = (uint16_t)((uint32_t)(completed - 1u) * gw / (uint32_t)(steps - 1u));
-        uint8_t g_prev = (uint8_t)bode_map_y(gy, mag_h, bode_gain_db[0], -60.0f, 20.0f);
-        uint8_t p_prev = (uint8_t)bode_map_y(phase_y, phase_h, bode_phase_deg[0], -180.0f, 180.0f);
         for (uint16_t x = 0; x < count; ++x) {
-            float at = (float)(x + 1u) * (float)(steps - 1u) / (float)gw, part;
+            float at = (float)x * (float)(steps - 1u) / (float)gw, part;
             i = (uint8_t)at;
             if (i > completed - 2u) i = (uint8_t)(completed - 2u);
             part = at - (float)i;
             uint8_t g = (uint8_t)bode_map_y(gy, mag_h, bode_gain_db[i] + (bode_gain_db[i + 1u] - bode_gain_db[i]) * part, -60.0f, 20.0f);
             uint8_t q = (uint8_t)bode_map_y(phase_y, phase_h, bode_phase_deg[i] + (bode_phase_deg[i + 1u] - bode_phase_deg[i]) * part, -180.0f, 180.0f);
-            gain[x] = scope_column(g_prev, g);
-            phase[x] = scope_column(p_prev, q);
-            g_prev = g;
-            p_prev = q;
+            gain[x] = (scope_column_t){g, g};
+            phase[x] = (scope_column_t){q, q};
         }
         scope_trace_draw(gain, count, (int16_t)gx, (int16_t)gy, (int16_t)(gy + mag_h), mag_color);
         scope_trace_draw(phase, count, (int16_t)gx, (int16_t)phase_y, (int16_t)(phase_y + phase_h - 1u), phase_color);
@@ -5274,8 +5268,15 @@ static scope_plot_window_t scope_plot_window(void) {
     return w;
 }
 
+static int scope_raw_after(uint16_t idx, int by, uint8_t ch) {
+    return scope_samples[scope_raw_index((unsigned)(idx + by) & (scope_record_count() - 1u), ch)];
+}
+
+// Between samples: the nearest one before, a straight line in the zoomed views,
+// or for a trace that line in every view.
+enum { RAW_NEAREST, RAW_ZOOMED, RAW_SMOOTH };
 static uint8_t scope_plot_raw(scope_plot_window_t w, uint16_t x, uint8_t ch, uint16_t width,
-                              uint8_t interpolate) {
+                              uint8_t between) {
     if (!width) return 128u;
     if (x > width) x = width;
     // In fast Y-T modes count is the number of sample *intervals* across the screen.
@@ -5288,9 +5289,17 @@ static uint8_t scope_plot_raw(scope_plot_window_t w, uint16_t x, uint8_t ch, uin
     if (w.zoom && idx > last_zoom_sample) idx = last_zoom_sample;
     idx &= scope_record_count() - 1u;
     uint8_t a = scope_samples[scope_raw_index(idx, ch)];
-    if (!w.zoom || !interpolate || idx == last_zoom_sample) return a;
-    uint8_t b = scope_samples[scope_raw_index(idx + 1u, ch)];
     uint32_t fraction = pos - (uint32_t)off * width;
+    if (!fraction || between < (w.zoom ? RAW_ZOOMED : RAW_SMOOTH) || (w.zoom && idx == last_zoom_sample)) return a;
+    uint8_t b = (uint8_t)scope_raw_after(idx, 1, ch);
+    if (!w.zoom && (a > b ? a - b : b - a) > 8) {
+        // A column shows about one sample here, so an edge stays one: a jump on
+        // its own, or both of a pulse. Where its neighbours follow it is a slope.
+        int jump = b - a, in = off ? a - scope_raw_after(idx, -1, ch) : 0;
+        int out = off + 2u < w.count ? scope_raw_after(idx, 2, ch) - b : 0;
+        int most = jump * jump / 4 - (jump < 0 ? -jump : jump);
+        if (in * jump <= most && out * jump <= most) return a;
+    }
     return (uint8_t)((a * (width - fraction) + b * fraction + width / 2u) / width);
 }
 
@@ -5313,7 +5322,7 @@ static int16_t scope_sample_y(scope_plot_window_t w, uint16_t x,
     }
 
     return scope_scaled_sample_y(ch2 ? 1u : 0u,
-                                 scope_plot_raw(w, x, ch2, width, 1),
+                                 scope_plot_raw(w, x, ch2, width, RAW_SMOOTH),
                                  center,
                                  grid_height,
                                  min_y,
@@ -6218,18 +6227,6 @@ static void draw_scope_stub_trace(uint16_t gx,
 
 // Clip segments, not individual samples: two points outside on the same
 // side have no visible connection along the edge of the graticule.
-static void scope_trace_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
-                             int16_t top, int16_t bottom, uint16_t color) {
-    if ((y0 < top && y1 < top) || (y0 > bottom && y1 > bottom)) return;
-    int16_t a = y0 < top ? top : y0 > bottom ? bottom : y0;
-    int16_t b = y1 < top ? top : y1 > bottom ? bottom : y1;
-    int16_t dx = x1 - x0;
-    int32_t dy = (int32_t)y1 - y0;
-    if (b != y1) x1 = (int16_t)(x0 + (int32_t)(b - y0) * dx / dy);
-    if (a != y0) x0 += (int16_t)((int32_t)(a - y0) * dx / dy);
-    lcd_line(x0, a, x1, b, color);
-}
-
 static void draw_scope_afterglow_trace(uint8_t ch,
                                        int16_t x0,
                                        uint16_t width,
@@ -6247,15 +6244,8 @@ static void draw_scope_afterglow_trace(uint8_t ch,
         return;
     }
 
-    uint16_t count = scope_after_count[ch];
-    if (count > width + 1u) count = width + 1u;
-    // As on the original scope, consecutive samples join at the first one's X.
-    for (uint16_t i = 0; i < count; ++i) {
-        int16_t lo = scope_after_columns[ch][i].top, hi = scope_after_columns[ch][i].bottom;
-        if (lo < top) lo = top;
-        if (hi > bottom) hi = bottom;
-        if (lo <= hi) lcd_rect((uint16_t)(x0 + i), (uint16_t)lo, 1, (uint16_t)(hi - lo + 1), scope_dim_color(color));
-    }
+    uint16_t count = scope_after_count[ch] < width ? scope_after_count[ch] : width;
+    scope_trace_draw(scope_after_columns[ch], count, x0, top, bottom, scope_dim_color(color));
 }
 
 static void draw_scope_xy(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t color) {
@@ -6398,12 +6388,9 @@ static void scope_prepare_columns(scope_column_t *out, uint16_t count, scope_plo
             out[x] = scope_column(a, b);
         }
     } else {
-        uint8_t a = (uint8_t)scope_sample_y(w, 0, ch, center, height, width, 0, UINT8_MAX);
         for (uint16_t x = 0; x < count; ++x) {
-            uint8_t b = x+1u == count ? a :
-                (uint8_t)scope_sample_y(w, x+1u, ch, center, height, width, 0, UINT8_MAX);
-            out[x] = scope_column(a,b);
-            a = b;
+            uint8_t y = (uint8_t)scope_sample_y(w, x, ch, center, height, width, 0, UINT8_MAX);
+            out[x] = (scope_column_t){y, y};
         }
     }
 }
@@ -6451,12 +6438,7 @@ static scope_trace_cache_t *scope_trace_prepare(uint8_t ch2,
 
 typedef struct { int16_t x0, y0, x1, y1; } scope_damage_rect_t;
 static struct {
-    union {
-        int16_t y[2][SCOPE_SLOW_ROLL_MAX_POINTS];
-        scope_column_t columns[2][PLOT_W];
-    };
-    uint16_t count, seq;
-    int16_t offset;
+    scope_column_t columns[2][PLOT_W];
     uint8_t valid, timebase, yt_valid, yt_channels;
 } scope_painted;
 static scope_damage_rect_t scope_damage;
@@ -6503,56 +6485,68 @@ static void scope_include_changed_measurements(void) {
     }
 }
 
+// What a trace shows now against what is on the display.
+static void trace_damage(uint8_t ch, const scope_column_t *next, int count) {
+    scope_column_t *painted = scope_painted.columns[ch];
+    // The lines to its neighbours change with a column, and which of them an edge stands in.
+    enum { NEAR = 2 };
+    int first = count, last = -1, lo = UINT8_MAX, hi = 0, near = 0;
+    for (int i = -NEAR; scope_partial && i < count; ++i) {
+        int ahead = i + NEAR;
+        if (ahead < count && (painted[ahead].top != next[ahead].top || painted[ahead].bottom != next[ahead].bottom)) {
+            if (last < 0) first = ahead;
+            last = ahead;
+            near = 2 * NEAR + 1;
+        }
+        if (!near) continue;
+        --near;
+        if (i < 0) continue;
+        const scope_column_t both[2] = {painted[i], next[i]};
+        for (int k = 0; k < 2; ++k) {
+            if (both[k].top > both[k].bottom) continue;
+            if (both[k].top < lo) lo = both[k].top;
+            if (both[k].bottom > hi) hi = both[k].bottom;
+        }
+    }
+    if (last >= 0) scope_damage_include(PLOT_X + first - SCOPE_TRACE_REACH, lo - SCOPE_TRACE_HALO,
+                                        PLOT_X + last + SCOPE_TRACE_REACH, hi + SCOPE_TRACE_HALO);
+    for (int i = 0; i < count; ++i) painted[i] = next[i];
+}
+
+// The slow roll history, one point every 1.28 columns.
+static void roll_columns(uint8_t ch, scope_column_t out[PLOT_W], int16_t center, int16_t height) {
+    int joined = -1;
+    uint8_t before = 0;
+    for (int x = 0; x < PLOT_W; ++x) out[x] = SCOPE_COLUMN_EMPTY;
+    for (int i = 0; i < scope_slow_roll_count; ++i) {
+        int at = i + scope_roll_display_offset;
+        if (at < 0 || at >= SCOPE_SLOW_ROLL_MAX_POINTS || roll_gap((uint16_t)i)) {
+            joined = -1;
+            continue;
+        }
+        int x = roll_x(at) - PLOT_X, y = scope_roll_y(ch, (uint16_t)i, center, height);
+        y = y < 0 ? 0 : y > (int)UINT8_MAX ? (int)UINT8_MAX : y;
+        out[x] = (scope_column_t){(uint8_t)y, (uint8_t)y};
+        if (joined >= 0) scope_trace_join(out, (int16_t)joined, before, (int16_t)x, (uint8_t)y);
+        joined = x;
+        before = (uint8_t)y;
+    }
+}
+
 static void roll_prepare_damage(void) {
-    uint16_t count = scope_slow_roll_count;
-    int offset = scope_roll_display_offset;
     scope_partial = scope_painted.valid && scope_painted.timebase == ui.scope_timebase;
     scope_damage = (scope_damage_rect_t){LCD_WIDTH, LCD_HEIGHT, -1, -1};
-    // Before the ring fills, only the joining segment and the new tail can change.
-    unsigned start = 0;
-    unsigned end = SCOPE_SLOW_ROLL_MAX_POINTS;
-    if (scope_partial && !offset && !scope_painted.offset && count > scope_painted.count &&
-        count - scope_painted.count == (uint16_t)(scope_slow_roll_seq - scope_painted.seq)) {
-        start = scope_painted.count;
-        end = count;
-    }
-    for (unsigned ch = 0; ch < 2; ++ch) {
-        int center = scope_channel_center(scope_channel_base_center_for(ch), ch);
-        int prev_old = start ? scope_painted.y[ch][start - 1] : INT16_MIN, prev_new = prev_old;
-        int prev_changed = 0;
+    for (uint8_t ch = 0; ch < 2u; ++ch) {
+        scope_column_t next[PLOT_W];
         if (!scope_ch_enabled[ch] || (scope_hide_traces & (1u << ch))) continue;
-        for (unsigned col = start; col < end; ++col) {
-            int i = (int)col - offset;
-            int old = scope_painted.y[ch][col];
-            int y = i >= 0 && i < count ? scope_roll_y(ch, i, center, scope_plot_h()) : INT16_MIN;
-            int changed = old != y;
-            if (scope_partial && (changed || prev_changed)) {
-                int lo = INT16_MAX, hi = INT16_MIN;
-                if (y != INT16_MIN) { lo = hi = y; }
-                if (old != INT16_MIN && old < lo) lo = old;
-                if (old > hi) hi = old;
-                if (prev_new != INT16_MIN && y != INT16_MIN) {
-                    if (prev_new < lo) lo = prev_new;
-                    if (prev_new > hi) hi = prev_new;
-                }
-                if (prev_old != INT16_MIN && old != INT16_MIN) {
-                    if (prev_old < lo) lo = prev_old;
-                    if (prev_old > hi) hi = prev_old;
-                }
-                scope_damage_include(roll_x(col ? col - 1 : col), lo, roll_x(col), hi);
-            }
-            scope_painted.y[ch][col] = y;
-            prev_old = old; prev_new = y; prev_changed = changed;
-        }
+        roll_columns(ch, next, scope_channel_center(scope_channel_base_center_for(ch), ch), (int16_t)scope_plot_h());
+        trace_damage(ch, next, PLOT_W);
     }
     if (scope_measure_visible) {
         scope_include_changed_measurements();
     }
     scope_painted.valid = 1;
     scope_painted.timebase = ui.scope_timebase;
-    scope_painted.count = count;
-    scope_painted.seq = scope_slow_roll_seq;
-    scope_painted.offset = offset;
 }
 
 static void scope_yt_prepare_damage(void) {
@@ -6566,16 +6560,7 @@ static void scope_yt_prepare_damage(void) {
         if (!(channels & (1u << ch)) || (scope_hide_traces & (1u << ch))) continue;
         int16_t center = scope_channel_center(scope_channel_base_center_for(ch), ch);
         const scope_trace_cache_t *trace = scope_trace_prepare(ch, PLOT_X, center, height, PLOT_W, first, last);
-        scope_column_t *painted = scope_painted.columns[ch];
-        for (uint16_t i = 0; i < trace->count; ++i) {
-            scope_column_t next = trace->columns[i];
-            if (scope_partial && (painted[i].top != next.top || painted[i].bottom != next.bottom)) {
-                int lo = painted[i].top < next.top ? painted[i].top : next.top;
-                int hi = painted[i].bottom > next.bottom ? painted[i].bottom : next.bottom;
-                scope_damage_include(PLOT_X + i - 1, lo - SCOPE_TRACE_HALO, PLOT_X + i + 1, hi + SCOPE_TRACE_HALO);
-            }
-            painted[i] = next;
-        }
+        trace_damage(ch, trace->columns, trace->count);
     }
     uint8_t can_reuse = scope_partial;
     if (scope_measure_visible) scope_include_changed_measurements();
@@ -6589,59 +6574,15 @@ static void scope_yt_prepare_damage(void) {
     scope_painted.timebase = ui.scope_timebase;
 }
 
-static void draw_scope_slow_roll_trace(uint8_t ch,
-                                       int16_t x0,
-                                       uint16_t width,
-                                       int16_t center,
-                                       uint16_t gy,
-                                       uint16_t gh,
-                                       uint16_t color) {
-    if (ch >= 2u || !scope_ch_enabled[ch] || !scope_slow_roll_count) {
-        return;
+static void draw_scope_slow_roll_trace(uint8_t ch, int16_t center, uint16_t gy, uint16_t gh, uint16_t color) {
+    scope_column_t own[PLOT_W];
+    const scope_column_t *columns = scope_painted.columns[ch];
+    if (!scope_ch_enabled[ch] || (scope_hide_traces & (1u << ch))) return;
+    if (!scope_partial) {
+        roll_columns(ch, own, center, (int16_t)gh);
+        columns = own;
     }
-
-    if (ch == 0 && (scope_hide_traces == 1 || scope_hide_traces == 3)) {
-        return;
-    }
-    if (ch == 1 && (scope_hide_traces == 2 || scope_hide_traces == 3)) {
-        return;
-    }
-
-    uint16_t count = scope_slow_roll_count;
-    int16_t top = (int16_t)(gy + 1u), bottom = (int16_t)(gy + gh - 2u);
-    int16_t prev_x = 0;
-    int16_t prev_y = 0;
-    uint8_t have_prev = 0;
-
-    uint16_t first = 0;
-    if (scope_partial) {
-        // Include a neighbour on each side: a segment can cross the clip boundary.
-        int left = (scope_damage.x0 - x0) * (int)SCOPE_SLOW_ROLL_MAX_POINTS / width - scope_roll_display_offset - 1;
-        int end = (scope_damage.x1 - x0) * (int)SCOPE_SLOW_ROLL_MAX_POINTS / width - scope_roll_display_offset + 3;
-        if (end <= 0 || left >= count) return;
-        if (left > 0) first = (uint16_t)left;
-        if (end < count) count = (uint16_t)end;
-    }
-    for (uint16_t i = first; i < count; ++i) {
-        int16_t display_i = (int16_t)i + scope_roll_display_offset;
-        int16_t x;
-        if (display_i < 0 || display_i >= (int16_t)SCOPE_SLOW_ROLL_MAX_POINTS || roll_gap(i)) {
-            have_prev = 0;
-            continue;
-        }
-        int16_t y = scope_partial ? scope_painted.y[ch][display_i] : scope_roll_y(ch, i, center, gh);
-        x = (int16_t)(x0 + ((uint32_t)(uint16_t)display_i * width) / SCOPE_SLOW_ROLL_MAX_POINTS);
-        if (!have_prev) {
-            if (y >= top && y <= bottom) lcd_pixel(x, y, color);
-            prev_x = x;
-            prev_y = y;
-            have_prev = 1;
-            continue;
-        }
-        scope_trace_line(prev_x, prev_y, x, y, top, bottom, color);
-        prev_x = x;
-        prev_y = y;
-    }
+    scope_trace_draw(columns, PLOT_W, PLOT_X, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u), color);
 }
 
 static const scope_trace_cache_t *scope_visible_trace(uint8_t ch, int16_t center, uint16_t gy, uint16_t gh) {
@@ -6660,23 +6601,22 @@ static void draw_scope_traces(const int16_t centers[2], uint16_t gy, uint16_t gh
     }
 }
 
-static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
+// How many columns the sum or difference of both channels has.
+static uint16_t math_columns(scope_column_t out[PLOT_W], uint16_t gy, uint16_t gw, uint16_t gh) {
     if (!scope_math_mode || !scope_frame_valid ||
         !scope_ch_enabled[0] || !scope_ch_enabled[1] || gw < 4u || gh < 4u) {
-        return;
+        return 0;
     }
 
     int16_t center_y = (int16_t)(gy + gh / 2u);
     int16_t prev_y = -1;
     int16_t prev_x = 0;
-    uint16_t math_color = RGB565(255, 0, 255);
-    uint16_t width = gw;
+    uint16_t width = gw < PLOT_W ? gw : PLOT_W;
     uint8_t slow_roll = scope_slow_roll_active();
     scope_plot_window_t window = {0};
     if (!slow_roll) window = scope_plot_window();
-    uint16_t sample_count = slow_roll ? scope_slow_roll_count :
-        (uint16_t)(width + 1u);
-    if (!slow_roll && sample_count > SCOPE_TRACE_MAX_POINTS) sample_count = SCOPE_TRACE_MAX_POINTS;
+    uint16_t sample_count = slow_roll ? scope_slow_roll_count : width;
+    for (uint16_t x = 0; x < width; ++x) out[x] = SCOPE_COLUMN_EMPTY;
     if (slow_roll && sample_count > SCOPE_SLOW_ROLL_MAX_POINTS) sample_count = SCOPE_SLOW_ROLL_MAX_POINTS;
     // Math uses the first operand's V/div and probe scale, independent of trace positions.
     uint8_t reference_ch = scope_math_op == 2u ? 1u : 0u;
@@ -6695,8 +6635,8 @@ static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_
             x_offset = (uint16_t)((uint32_t)display_i * width / SCOPE_SLOW_ROLL_MAX_POINTS);
         } else {
             x_offset = i;
-            raw0 = scope_plot_raw(window, x_offset, 0, width, 1);
-            raw1 = scope_plot_raw(window, x_offset, 1, width, 1);
+            raw0 = scope_plot_raw(window, x_offset, 0, width, RAW_SMOOTH);
+            raw1 = scope_plot_raw(window, x_offset, 1, width, RAW_SMOOTH);
         }
         int32_t mv0 = slow_roll ? roll_mv(0, i) : scope_raw_delta_mv(0, raw0);
         int32_t mv1 = slow_roll ? roll_mv(1, i) : scope_raw_delta_mv(1, raw1);
@@ -6705,13 +6645,18 @@ static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_
         int32_t computed_y = center_y - scope_mv_to_pixels(mv, vdiv, (int16_t)gh);
         if (computed_y < gy + 1) computed_y = gy + 1;
         if (computed_y > gy + gh - 2) computed_y = gy + gh - 2;
-        int16_t x = (int16_t)(gx + x_offset);
-        if (prev_y != -1) {
-            lcd_line(prev_x, prev_y, x, (int16_t)computed_y, math_color);
-        }
-        prev_x = x;
+        out[x_offset] = (scope_column_t){(uint8_t)computed_y, (uint8_t)computed_y};
+        if (prev_y != -1) scope_trace_join(out, prev_x, (uint8_t)prev_y, (int16_t)x_offset, (uint8_t)computed_y);
+        prev_x = (int16_t)x_offset;
         prev_y = (int16_t)computed_y;
     }
+    return width;
+}
+
+static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
+    scope_column_t columns[PLOT_W];
+    uint16_t count = math_columns(columns, gy, gw, gh);
+    if (count) scope_trace_draw(columns, count, (int16_t)gx, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u), RGB565(255, 0, 255));
 }
 
 static void draw_scope_plot(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
@@ -6725,8 +6670,8 @@ static void draw_scope_plot(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) 
             centers[ch] = scope_channel_center(scope_channel_base_center_for(ch), ch);
         }
         if (scope_slow_roll_active()) {
-            draw_scope_slow_roll_trace(0, (int16_t)gx, gw, centers[0], gy, gh, C_CH1);
-            draw_scope_slow_roll_trace(1, (int16_t)gx, gw, centers[1], gy, gh, C_CH2);
+            draw_scope_slow_roll_trace(0, centers[0], gy, gh, C_CH1);
+            draw_scope_slow_roll_trace(1, centers[1], gy, gh, C_CH2);
         } else {
             draw_scope_afterglow_trace(0, (int16_t)gx, gw, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u), C_CH1);
             draw_scope_afterglow_trace(1, (int16_t)gx, gw, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u), C_CH2);

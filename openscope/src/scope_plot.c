@@ -138,12 +138,21 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint16_t lines_h) {
 scope_column_t scope_trace_extent(const scope_column_t *columns, uint16_t count, uint8_t top, uint8_t bottom) {
     scope_column_t e = {bottom, top};
     for (uint16_t i = 0; i < count; ++i) {
+        if (columns[i].top > columns[i].bottom) continue;
         if (columns[i].top < e.top) e.top = columns[i].top;
         if (columns[i].bottom > e.bottom) e.bottom = columns[i].bottom;
     }
     if (e.top < top) e.top = top;
     if (e.bottom > bottom) e.bottom = bottom;
     return e;
+}
+
+void scope_trace_join(scope_column_t *columns, int16_t x0, uint8_t y0, int16_t x1, uint8_t y1) {
+    int32_t w = x1 - x0;
+    for (int32_t i = 1; i <= w; ++i) {
+        uint8_t y = (uint8_t)((y0 * (w - i) + y1 * i + w / 2) / w);
+        columns[x0 + i] = (scope_column_t){y, y};
+    }
 }
 
 // Two RGB565 fields per half word, so one multiplication mixes all three.
@@ -153,20 +162,110 @@ static uint32_t spread(uint32_t c) {
     return (c | c << 16) & FIELDS;
 }
 
-// The trace's colour laid over what is there: `over` is the colour times its
-// share of 32, `rest` what is left of 32.
-typedef struct { uint32_t over, rest; } wash_t;
+// While a trace is drawn, rows are counted in sixteenths. ROW is one of them.
+enum { ROW = 16, RUN = 8, SPILL = 6 };
+_Static_assert((int)SCOPE_TRACE_REACH > (int)RUN, "a run bends columns this far away");
+typedef struct { int32_t top, bottom; } core_t;
+#define NOWHERE ((core_t){INT16_MIN, INT16_MAX}) // no step leads here
 
-static inline void wash(uint16_t *p, wash_t w) {
-    uint32_t v = ((spread(*p) * w.rest + w.over) >> 5) & FIELDS;
+static uint32_t empty(scope_column_t c) { return c.top > c.bottom; }
+
+static int32_t size(int32_t v) { return v < 0 ? -v : v; }
+
+// Rows from column i to the next one, below zero upwards. Zero where they touch.
+static int32_t step(const scope_column_t *c, int32_t count, int32_t i) {
+    if (i < 0 || i + 1 >= count || empty(c[i]) || empty(c[i + 1])) return 0;
+    if (c[i + 1].top > c[i].bottom) return c[i + 1].top - c[i].bottom;
+    return c[i].top > c[i + 1].bottom ? c[i + 1].bottom - c[i].top : 0;
+}
+
+// A step of four rows or more on its own is an edge, drawn as one upright line,
+// and so are both sides of a spike. Where the steps next to it go the same way it
+// is part of a slope.
+static uint32_t edge(const int32_t *s) {
+    int32_t tall = size(*s);
+    for (int32_t side = -1; side <= 1; side += 2) {
+        uint32_t flat = (size(s[side]) + 1) * 4 <= tall; // a row more or less is only rounding
+        uint32_t back = tall > RUN && (s[side] < 0) != (*s < 0);
+        if (!flat && !back) return 0;
+    }
+    return 1;
+}
+
+// How far a step at the end of a level run bends the run towards it, k columns
+// inside. n is twice the length of the bend.
+static int32_t bend(int32_t by, int32_t k, int32_t n) {
+    int32_t left = n - 2 * k - 1;
+    return left > 0 && size(by) <= 2 ? by * (ROW / 2) * left / n : 0;
+}
+
+// The columns of a level run before and after one, up to RUN.
+typedef struct { int32_t before, after; } run_t;
+
+static uint32_t level(const scope_column_t *c, int32_t count, int32_t i, uint8_t y) {
+    return i >= 0 && i < count && c[i].top == y && c[i].bottom == y;
+}
+
+// Where column i of the trace runs. s: the steps around it, *s to the next one.
+// run: that of column i - 1, or none, and then that of i.
+// Samples come in whole rows, so a gentle slope arrives as level runs a row
+// apart. They are joined by a straight line, never a row away from its samples.
+static core_t core(const scope_column_t *c, int32_t count, int32_t i, const int32_t *s, run_t *run) {
+    scope_column_t e = c[i];
+    core_t r = {e.top * ROW, e.bottom * ROW};
+    if (e.top == e.bottom) { // before the edges, which end a run
+        run->before = level(c, count, i - 1, e.top) ? run->before < RUN ? run->before + 1 : RUN : 0;
+        if (run->after) run->after -= !level(c, count, i + RUN, e.top) || run->after < RUN;
+        else while (run->after < RUN && level(c, count, i + run->after + 1, e.top)) ++run->after;
+    } else run->before = run->after = 0;
+    if (!s[-1] && !s[0] && run->before == RUN && run->after == RUN) return r;
+    if (empty(e)) return NOWHERE;
+    if (size(s[0]) > 3 || size(s[-1]) > 3) {
+        if (edge(s) && !(edge(s + 1) && (s[0] < 0) != (s[1] < 0))) {
+            // The edge stands in the column before it, but a spike of one column
+            // carries both of its edges.
+            if (s[0] > 0) e.bottom = c[i + 1].top;
+            else e.top = c[i + 1].bottom;
+        }
+        if (edge(s - 1) && edge(s) && (s[-1] < 0) != (s[0] < 0)) {
+            if (s[-1] > 0) e.top = c[i - 1].bottom;
+            else e.bottom = c[i - 1].top;
+        }
+        if (e.top != c[i].top || e.bottom != c[i].bottom) return (core_t){e.top * ROW, e.bottom * ROW};
+    }
+    if (e.top != e.bottom) {
+        // Samples on their way through, not a band: the line runs in the middle.
+        if (e.bottom - e.top <= 2 * RUN && i && i + 1 < count &&
+            ((c[i - 1].bottom <= e.top + 1 && c[i + 1].top + 1 >= e.bottom) ||
+             (c[i + 1].bottom <= e.top + 1 && c[i - 1].top + 1 >= e.bottom)))
+            r.top = r.bottom = (e.top + e.bottom) * (ROW / 2);
+        return r;
+    }
+    int32_t l = run->before, m = run->after;
+    int32_t in = l < RUN ? -step(c, count, i - l - 1) : 0, out = m < RUN ? step(c, count, i + m) : 0;
+    int32_t n = l + m + 1;
+    if (in * out <= 0) n *= 2; // on its way up or down: one straight line. Else a crest.
+    if (n > 2 * RUN) n = 2 * RUN;
+    n = bend(in, l, n) + bend(out, m, n);
+    r.top += n;
+    r.bottom += n;
+    return r;
+}
+
+// The trace's colour over what is there. off: of a line's ROW sixteenths, how
+// many this pixel misses. A line looks thinner where two pixels share it, so
+// each gets more than its share, given here of 32.
+static inline void blend(uint16_t *p, uint32_t ink, uint32_t off) {
+    static const uint8_t light[ROW + 1] = {32, 31, 30, 29, 27, 26, 25, 23, 22, 20, 19, 17, 15, 13, 10, 7, 0};
+    uint32_t w = light[off], v = ((spread(*p) * (32 - w) + ink * w) >> 5) & FIELDS;
     *p = (uint16_t)(v | v >> 16);
 }
 
+// One pixel wide at every slope: a column shares the rows of a steep part with
+// the neighbour that the line comes from or goes to.
 void scope_trace_draw(const scope_column_t *columns, uint16_t count, int16_t x0,
                       int16_t top, int16_t bottom, uint16_t color) {
-    enum { NEAR = 16, FAR = 5, BESIDE = 12 }; // of 32: first and second pixel off the line, and at its sides
     const uint32_t ink = spread(color);
-    const wash_t near = {ink * NEAR, 32 - NEAR}, distant = {ink * FAR, 32 - FAR}, beside = {ink * BESIDE, 32 - BESIDE};
     int16_t left = x0, right = (int16_t)(x0 + (int16_t)count - 1);
 
     if (lcd_collecting()) {
@@ -174,35 +273,35 @@ void scope_trace_draw(const scope_column_t *columns, uint16_t count, int16_t x0,
         if (e.top <= e.bottom) lcd_mark_dirty((uint16_t)x0, e.top, count, (uint16_t)(e.bottom - e.top + 1));
         return;
     }
-    uint16_t *plot = count ? lcd_window(&left, &top, &right, &bottom) : 0;
-    if (!plot) return;
-    for (int32_t pass = 0; pass < 2; ++pass) { // the soft edge first, the solid line over it
-        uint16_t *head = plot;
-        for (int32_t i = left - x0; i <= right - x0; ++i, ++head) {
-            const scope_column_t c = columns[i];
-            if (pass) {
-                int32_t lo = c.top < top ? top : c.top, hi = c.bottom > bottom ? bottom : c.bottom;
-                uint16_t *p = head + (lo - top) * (int32_t)LCD_WIDTH;
-                for (; lo <= hi; ++lo, p += LCD_WIDTH) *p = color;
-                continue;
-            }
-            for (int32_t y = c.top - SCOPE_TRACE_HALO; y < c.top; ++y)
-                if (y >= top && y <= bottom) wash(head + (y - top) * (int32_t)LCD_WIDTH, y == c.top - 1 ? near : distant);
-            for (int32_t y = c.bottom + 1; y <= c.bottom + SCOPE_TRACE_HALO; ++y)
-                if (y >= top && y <= bottom) wash(head + (y - top) * (int32_t)LCD_WIDTH, y == c.bottom + 1 ? near : distant);
-            // What a neighbour covers beyond this column's own soft edge.
-            for (int32_t side = -1; side <= 1; side += 2) {
-                if (i + side < 0 || i + side >= count) continue;
-                const scope_column_t n = columns[i + side];
-                int32_t lo = n.top < top ? top : n.top, hi = n.bottom > bottom ? bottom : n.bottom;
-                for (int32_t y = lo; y <= hi; ++y) {
-                    if (y >= c.top - 1 && y <= c.bottom + 1) {
-                        y = c.bottom + 1;
-                        continue;
-                    }
-                    wash(head + (y - top) * (int32_t)LCD_WIDTH, beside);
-                }
-            }
-        }
+    uint16_t *head = count ? lcd_window(&left, &top, &right, &bottom) : 0;
+    if (!head) return;
+    const int32_t first = left - x0, last = right - x0;
+    core_t was = NOWHERE, now = NOWHERE, then;
+    run_t run = {0, 0};
+    int32_t s[5]; // the steps around `then`
+    // The run that column first - 2 is part of, where the picture starts inside it.
+    while (first > 1 && run.before < RUN && level(columns, count, first - 3 - run.before, columns[first - 2].top)) ++run.before;
+    for (int32_t k = 0; k < 4; ++k) s[k + 1] = step(columns, count, first - 3 + k);
+    for (int32_t i = first - 2; i <= last; ++i, was = now, now = then) {
+        // i is the column to draw, `then` the one after it.
+        for (int32_t k = 0; k < 4; ++k) s[k] = s[k + 1];
+        s[4] = step(columns, count, i + 3);
+        then = i + 1 >= 0 && i + 1 < count ? core(columns, count, i + 1, s + 2, &run) : NOWHERE;
+        if (i < first || now.bottom == NOWHERE.bottom) continue;
+        // Rows over which the line fades out above and below what is solid.
+        int32_t up = ROW, down = ROW, over;
+        if ((over = now.top - was.bottom + SPILL) > up) up = over;
+        if ((over = now.top - then.bottom + SPILL) > up) up = over;
+        if ((over = was.top - now.bottom + SPILL) > down) down = over;
+        if ((over = then.top - now.bottom + SPILL) > down) down = over;
+        int32_t y = now.top < up ? 0 : (now.top - up) / ROW + 1, end = (now.bottom + down - 1) / ROW;
+        if (y < top) y = top;
+        if (end > bottom) end = bottom;
+        uint16_t *p = head + (i - first) + (y - top) * (int32_t)LCD_WIDTH;
+        uint32_t rate = up == ROW ? 4096 : 65536 / (uint32_t)up;
+        for (; y <= end && y * ROW < now.top; ++y, p += LCD_WIDTH) blend(p, ink, (uint32_t)(now.top - y * ROW) * rate >> 12);
+        for (; y <= end && y * ROW <= now.bottom; ++y, p += LCD_WIDTH) *p = color;
+        rate = down == ROW ? 4096 : 65536 / (uint32_t)down;
+        for (; y <= end; ++y, p += LCD_WIDTH) blend(p, ink, (uint32_t)(y * ROW - now.bottom) * rate >> 12);
     }
 }

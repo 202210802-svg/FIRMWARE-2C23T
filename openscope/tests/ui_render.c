@@ -622,7 +622,7 @@ static void test_roll_damage(void) {
     check_scope_pixels(0);
     append_roll_snapshot_point(128, 128);
     check_scope_pixels(1);
-    assert(scope_damage.x0 == roll_x(0) && scope_damage.x1 == roll_x(1));
+    assert(scope_damage.x0 == 0 && scope_damage.x1 <= roll_x(1) + SCOPE_TRACE_REACH);
 }
 
 // Slow roll repaints only a damage rectangle. When a reading changes width
@@ -996,13 +996,11 @@ static void test_nothing_under_the_traces(void) {
         ui_render_job(UI_RENDER_FULL);
         memcpy(previous_frame, frame_buffer, sizeof(previous_frame));
         memset(near, 0, sizeof(near));
-        for (int y = PLOT_Y; y < PLOT_Y + PLOT_H; ++y) {
-            for (int x = PLOT_X; x < PLOT_X + PLOT_W; ++x) {
-                if (previous_frame[y * (int)LCD_WIDTH + x] != (ch ? C_CH2 : C_CH1)) continue;
-                for (int v = y - SCOPE_TRACE_HALO; v <= y + SCOPE_TRACE_HALO; ++v)
-                    for (int u = x - 1; u <= x + 1; ++u)
-                        if (v >= 0 && v < (int)LCD_HEIGHT && u >= 0 && u < (int)LCD_WIDTH) near[v][u] = 1;
-            }
+        for (int x = PLOT_X; x < PLOT_X + PLOT_W; ++x) {
+            const scope_column_t *c = scope_trace_cache[ch].columns;
+            int first = x ? x - 1 : 0, end = x + 2 < PLOT_W ? x + 2 : PLOT_W; // the line to each neighbour
+            scope_column_t at = scope_trace_extent(c + first, (uint16_t)(end - first), PLOT_Y, PLOT_Y + PLOT_H - 1);
+            for (int y = at.top - SCOPE_TRACE_HALO; y <= at.bottom + SCOPE_TRACE_HALO; ++y) near[y][x] = 1;
         }
         scope_hide_traces = 3;
         ui_render_job(UI_RENDER_FULL);
@@ -1014,7 +1012,7 @@ static void test_nothing_under_the_traces(void) {
                 changed += differs;
             }
         }
-        assert(changed > 1000u);
+        assert(changed > PLOT_W);
     }
     scope_hide_traces = 0;
 }

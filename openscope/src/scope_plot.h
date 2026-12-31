@@ -27,14 +27,19 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint16_t lines_h);
 uint16_t scope_subdiv_x(uint8_t n);
 uint16_t scope_subdiv_y(uint8_t n, uint16_t h);
 
-// What one column of the display shows of a trace: rows top..bottom.
+// What one column of the display shows of a trace: rows top..bottom. The drawing
+// joins it to its neighbours. With top below bottom the trace has a hole there.
 typedef struct { uint8_t top, bottom; } scope_column_t;
+#define SCOPE_COLUMN_EMPTY ((scope_column_t){1, 0})
 
+// Straight from the column at x0, which is drawn already, to row y1 at x1.
+void scope_trace_join(scope_column_t *columns, int16_t x0, uint8_t y0, int16_t x1, uint8_t y1);
 // Highest and lowest row a trace reaches inside the plot rows top..bottom.
 scope_column_t scope_trace_extent(const scope_column_t *columns, uint16_t count, uint8_t top, uint8_t bottom);
-// The trace itself with a soft edge. Reaches SCOPE_TRACE_HALO pixels further
-// than the columns in every direction, but never outside top..bottom.
-enum { SCOPE_TRACE_HALO = 2 };
+// The trace itself, one pixel wide with a smooth edge. It stays within
+// SCOPE_TRACE_HALO rows of its columns and what joins them, and never leaves
+// top..bottom. A column changes the picture up to SCOPE_TRACE_REACH columns away.
+enum { SCOPE_TRACE_HALO = 2, SCOPE_TRACE_REACH = 9 };
 void scope_trace_draw(const scope_column_t *columns, uint16_t count, int16_t x0,
                       int16_t top, int16_t bottom, uint16_t color);
 

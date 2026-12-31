@@ -6,11 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static unsigned math_lines;
-static unsigned clipped_lines;
-static int16_t clipped[4];
-static int16_t math_first_y;
-static int16_t math_last_y;
 static unsigned arm_count;
 static unsigned arms_at_read, panel_windows;
 static unsigned configure_count;
@@ -122,17 +117,7 @@ void lcd_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
     (void)x; (void)y; (void)w; (void)h; (void)color;
 }
 void lcd_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color) {
-    if (color == 0xabcd) {
-        ++clipped_lines;
-        clipped[0] = x0; clipped[1] = y0; clipped[2] = x1; clipped[3] = y1;
-    }
-    (void)x0; (void)x1;
-    if (color == RGB565(255, 0, 255)) {
-        if (!math_lines) math_first_y = y0;
-        math_last_y = y1;
-        ++math_lines;
-        assert(y0 >= 26 && y0 <= 173 && y1 >= 26 && y1 <= 173);
-    }
+    (void)x0; (void)y0; (void)x1; (void)y1; (void)color;
 }
 
 void lcd_text(uint16_t x, uint16_t y, const char *text, uint16_t fg, uint16_t bg, uint8_t scale) {
@@ -176,7 +161,7 @@ static void setup(void) {
         scope_zero_offset[ch] = 0;
         scope_ch_pos[ch] = 0;
     }
-    math_lines = arm_count = configure_count = 0;
+    arm_count = configure_count = 0;
 #if HW_TARGET_HW40
     pause_count = 0;
     last_pause_ms = 0;
@@ -407,6 +392,18 @@ static void test_stream_flow(void) {
     cdc_stream_state = USB_CDC_STREAM_READY;
 }
 
+// The math trace is a level line at row y over the first `shown` columns.
+static void check_math(int y, int shown) {
+    scope_column_t columns[PLOT_W];
+    int count = math_columns(columns, 25, 300, 150);
+    assert(count == (shown ? 300 : 0));
+    for (int x = 0; x < count; ++x) {
+        if (x < shown) assert(columns[x].top == y && columns[x].bottom == y);
+        else assert(columns[x].top > columns[x].bottom);
+    }
+    ui_draw_math_waveform(10, 25, 300, 150);
+}
+
 static void test_math(void) {
     setup();
     scope_math_mode = 1;
@@ -419,21 +416,14 @@ static void test_math(void) {
     assert(scope_raw_delta_mv(0, 160) == scope_raw_delta_mv(1, 144));
     // Deliberately wrong/clipped cached pixels must not affect the math result.
     scope_trace_cache[0].valid = scope_trace_cache[1].valid = 0;
-    ui_draw_math_waveform(10, 25, 300, 150);
-    assert(math_lines && math_first_y == 100 && math_last_y == 100);
-    math_lines = 0;
+    check_math(100, 300);
     scope_math_op = 0;
-    ui_draw_math_waveform(10, 25, 300, 150);
-    assert(math_lines && math_first_y == 55 && math_last_y == 55);
-    math_lines = 0;
+    check_math(55, 300);
     scope_math_op = 2;
     scope_probe_x10[1] = 1;
-    ui_draw_math_waveform(10, 25, 300, 150);
-    assert(math_lines && math_first_y == 90 && math_last_y == 90);
-    math_lines = 0;
+    check_math(90, 300);
     scope_ch_enabled[1] = 0;
-    ui_draw_math_waveform(10, 25, 300, 150);
-    assert(math_lines == 0);
+    check_math(0, 0);
     scope_ch_enabled[1] = 1;
     scope_probe_x10[1] = 0;
     scope_math_op = 1;
@@ -443,8 +433,7 @@ static void test_math(void) {
         scope_slow_roll_raw[0][i] = 160;
         scope_slow_roll_raw[1][i] = 144;
     }
-    ui_draw_math_waveform(10, 25, 300, 150);
-    assert(math_lines == 19 && math_first_y == 100 && math_last_y == 100);
+    check_math(100, 19 * 300 / SCOPE_SLOW_ROLL_MAX_POINTS + 1);
 }
 
 static void test_bode_limits(void) {
@@ -1374,13 +1363,6 @@ int main(void) {
     test_optional_frequency();
     test_stream_flow();
     test_roll_transitions();
-    scope_trace_line(0, -20, 100, -10, 0, 50, 0xabcd);
-    scope_trace_line(0, 51, 100, 60, 0, 50, 0xabcd);
-    assert(!clipped_lines);
-    scope_trace_line(0, -25, 100, 75, 0, 50, 0xabcd);
-    assert(clipped_lines == 1 && clipped[0] == 25 && clipped[1] == 0 && clipped[2] == 75 && clipped[3] == 50);
-    scope_trace_line(0, 0, 100, 0, 0, 50, 0xabcd);
-    assert(clipped_lines == 2 && clipped[0] == 0 && clipped[2] == 100);
     test_hardware_timing();
     test_ground_calibration();
 #if HW_TARGET_HW40

@@ -1,12 +1,12 @@
 # F2C23T Custom Firmware
 
-> **Modified version (r6), December 2026.** Based on
+> **Modified version (r7), December 2026.** Based on
 > [OpenScope-2C23T](https://github.com/rosenrot00/OpenScope-2C23T) v2026.12.10, GPL-3.0. Changes: a new look for every
 > screen, an oscilloscope that uses the full width with a 10×8 graticule and three backgrounds, components drawn next to
 > the multimeter's reading (a resistor shows the colour code of the measured value), a trigger level in steps that
-> follow V/div, an FFT view of its own in dB, measurements as plain text on the picture, drawing that takes a fraction
+> follow V/div, an FFT view of its own in dB, thin smooth traces, measurements as plain text on the picture, drawing that takes a fraction
 > of the time (up to about 40 pictures a second), and USB commands that let a Raspberry Pi show and control the scope.
-> r3 and r6 run on an HW4.0 device. r5 did not start on that device, so do not load r4 or r5; r6 replaces them (see [the fast part of the flash](docs/memory-map.md#the-fast-part-of-the-flash)).
+> r3 and r6 run on an HW4.0 device; r7 only changes how the traces are drawn and has not run on one yet. r5 did not start on that device, so do not load r4 or r5 (see [the fast part of the flash](docs/memory-map.md#the-fast-part-of-the-flash)).
 
 Custom firmware for the F2C23T handheld multimeter, oscilloscope, and signal generator.
 
@@ -48,7 +48,7 @@ These features extend the stock multimeter, oscilloscope, and signal generator.
 - **Modern interface** for every screen: dark glass panels set into a graphite body, raised keys with a coloured lamp, anti-aliased Inter type, Lucide-style icons, proper unit symbols (Ω, µ, °C) and one colour per tool. See [Interface](#interface).
 - **Multimeter screen** with a large reading, a drawing of what is being measured, a segmented bar graph against the meter's current range (centred on zero in REL mode), a MIN / AVG / MAX row, and a dedicated live-wire card.
 - **Improved oscilloscope controls** with channel menus, trigger setup, move/cursor/measurement menus, rolling display, and clearer scale/readout handling.
-- **Oscilloscope quick controls:** While running in the main scope view, Left/Right adjusts time/div and Up/Down adjusts V/div for the highlighted channel. A short press of `AUTO` centers the 0 V marker when only one channel is enabled. Both channel traces use a one-pixel stroke with a soft edge.
+- **Oscilloscope quick controls:** While running in the main scope view, Left/Right adjusts time/div and Up/Down adjusts V/div for the highlighted channel. A short press of `AUTO` centers the 0 V marker when only one channel is enabled. Every trace is one pixel wide with a smooth edge: gentle slopes show no stairs, and the edges of a square wave stay crisp.
 - **Capture zoom:** In Y-T mode, use Left/Right during HOLD or after a SINGLE capture to inspect the stored samples. Zoom is limited to the recorded buffer. Press Play to resume at the original timebase. Rolling captures stay frozen at their original scale.
 - **Free-running acquisition:** press **TRIGGER**, then use **Up/Down** on **Mode** to select **FREE**. Unlike AUTO, FREE shows each finished acquisition without waiting for an edge. Switching back restores the previous source, edge and level. **Play** starts or holds acquisition without changing the selected trigger or cursor setting.
 - **Oscilloscope baseline calibration:** disconnect the signal and short each selected probe tip to its own ground. Hold `AUTO` in the scope to calibrate all nine voltage ranges on both channels, or open a channel menu first to calibrate only that channel. `MENU` cancels without replacing the previous calibration. This sets zero, not gain.

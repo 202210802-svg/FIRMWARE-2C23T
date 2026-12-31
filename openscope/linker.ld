@@ -36,7 +36,7 @@ SECTIONS
     */main.o(.text*)
     */ui.o(.text.ui_render* .text.ui_draw* .text.draw_s[!e]* .text.softkeys_* .text.skin_*)
     */ui.o(.text.scope_plot* .text.scope_trace* .text.scope_sample* .text.scope_scaled*)
-    */ui.o(.text.scope_yt* .text.scope_damage* .text.scope_include* .text.roll_*)
+    */ui.o(.text.scope_yt* .text.scope_damage* .text.scope_include* .text.roll_* .text.trace_*)
     */ui.o(.text.scope_strip* .text.scope_readout* .text.scope_refresh* .text.scope_format*)
     */ui.o(.text.scope_collect* .text.scope_compute* .text.scope_counts* .text.scope_edges*)
     */ui.o(.text.scope_measure* .text.scope_raw* .text.scope_channel* .text.scope_trigger*)
