@@ -16,8 +16,8 @@ typedef struct { uint8_t r, g, b; } rgb_t;
 typedef struct { rgb_t middle, corner; uint16_t line, axis; } theme_t;
 
 static const theme_t themes[SCOPE_GRID_COUNT] = {
-    [SCOPE_GRID_BLUE] = {{19, 38, 70}, {5, 14, 22}, RGB565(56, 78, 108), RGB565(104, 130, 164)},
-    [SCOPE_GRID_AMBER] = {{48, 34, 23}, {15, 11, 8}, RGB565(84, 68, 50), RGB565(136, 106, 72)},
+    [SCOPE_GRID_BLUE] = {{0, 46, 112}, {0, 12, 38}, RGB565(32, 88, 156), RGB565(88, 152, 224)},
+    [SCOPE_GRID_AMBER] = {{88, 46, 4}, {24, 11, 0}, RGB565(136, 84, 24), RGB565(208, 140, 48)},
     [SCOPE_GRID_BLACK] = {{0, 0, 0}, {0, 0, 0}, RGB565(54, 62, 72), RGB565(104, 112, 124)},
 };
 
@@ -57,17 +57,16 @@ static uint32_t shade(uint8_t a, uint8_t b, uint32_t t) {
 
 // Colours for every level and each of the four columns of the ordered dither,
 // for the rows that share y & 3.
-static void light_rows(const theme_t *theme, uint8_t phase, uint16_t out[LEVELS][4]) {
+static void light_rows(const theme_t *theme, const uint16_t falls[LEVELS], uint8_t phase, lcd_four_t out[LEVELS]) {
     static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
     for (uint32_t i = 0; i < LEVELS; ++i) {
-        // The light falls off evenly with the distance; levels are its square.
-        uint32_t t = root(i * (65535u / (LEVELS - 1)));
+        uint32_t t = falls[i];
         uint32_t r = shade(theme->middle.r, theme->corner.r, t);
         uint32_t g = shade(theme->middle.g, theme->corner.g, t);
         uint32_t b = shade(theme->middle.b, theme->corner.b, t);
         for (uint8_t x = 0; x < 4u; ++x) {
             uint32_t d = bayer[phase][x] * 2u + 1u; // of 32
-            out[i][x] = (uint16_t)(((r + d * 64u) >> 11) << 11 | ((g + d * 32u) >> 10) << 5 | (b + d * 64u) >> 11);
+            out[i].c[x] = (uint16_t)(((r + d * 64u) >> 11) << 11 | ((g + d * 32u) >> 10) << 5 | (b + d * 64u) >> 11);
         }
     }
 }
@@ -76,14 +75,21 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint16_t lines_h) {
     const theme_t *t = theme_for(theme);
     int16_t cy = (int16_t)(y + lines_h / 2u), light_cy = (int16_t)(y + h / 2u);
     int16_t div_h = (int16_t)(lines_h / SCOPE_Y_DIVS);
-    uint16_t light[LEVELS][4];
+    lcd_four_t light[LEVELS];
+    uint16_t falls[LEVELS], across[LCD_WIDTH / 4];
 
     if (lcd_collecting()) {
         lcd_mark_dirty(0, y, LCD_WIDTH, h);
         return;
     }
+    // The light falls off evenly with the distance; levels are its square.
+    for (uint32_t i = 0; i < LEVELS; ++i) falls[i] = (uint16_t)root(i * (65535u / (LEVELS - 1)));
+    for (uint32_t i = 0; i < LCD_WIDTH / 4; ++i) {
+        int32_t dx = (int32_t)i * 4 + 2 - CENTER_X;
+        across[i] = (uint16_t)((uint32_t)(dx * dx) * (WEIGHT_X * LEVELS * 4u / LCD_WIDTH) / LCD_WIDTH);
+    }
     for (uint8_t phase = 0; phase < 4u; ++phase) {
-        light_rows(t, phase, light);
+        light_rows(t, falls, phase, light);
         for (uint16_t row = (uint16_t)((phase - y) & 3u); row < h; row = (uint16_t)(row + 4u)) {
             int16_t py = (int16_t)(y + row), x0 = 0, x1 = LCD_WIDTH - 1;
             uint16_t *p = lcd_span(py, &x0, &x1);
@@ -91,16 +97,14 @@ void scope_grid_draw(uint8_t theme, uint16_t y, uint16_t h, uint16_t lines_h) {
             uint8_t on = (dy & 3) < 2; // dashes two on, two off, counted from the centre
             if (!p) continue;
             int32_t ly = py - light_cy;
+            // The weights add up to one, so the corners stay below LEVELS.
             uint32_t far = (uint32_t)(ly * ly) * (WEIGHT_Y * 4u * LEVELS) / ((uint32_t)h * h);
-            for (int16_t x = x0; x <= x1;) {
-                int32_t dx = (x & ~3) + 2 - CENTER_X;
-                uint32_t level = ((uint32_t)(dx * dx) * (WEIGHT_X * LEVELS * 4u / LCD_WIDTH) / LCD_WIDTH + far) >> 8;
-                const uint16_t *four = light[level < LEVELS ? level : LEVELS - 1];
-                do {
-                    p[x - x0] = four[x & 3];
-                    ++x;
-                } while ((x & 3) && x <= x1);
-            }
+            uint32_t x = (uint32_t)x0;
+            const uint32_t end = (uint32_t)x1 + 1u;
+            uint16_t *q = p;
+            for (; (x & 3u) && x < end; ++x) *q++ = light[(across[x / 4u] + far) >> 8].c[x & 3u];
+            for (; x + 4u <= end; x += 4u, q += 4) *(lcd_four_t *)q = light[(across[x / 4u] + far) >> 8];
+            for (; x < end; ++x) *q++ = light[(across[x / 4u] + far) >> 8].c[x & 3u];
             if (row >= lines_h) continue;
 
             // Division lines. The centre axes are solid and carry the subdivisions.
@@ -149,68 +153,56 @@ static uint32_t spread(uint32_t c) {
     return (c | c << 16) & FIELDS;
 }
 
-void scope_trace_fill(const scope_column_t *columns, uint16_t count, int16_t x0, scope_column_t extent, uint16_t color) {
-    enum { STRONGEST = 88 }; // of 256, just below the highest point
-    static const uint8_t bayer[4][4] = {{0, 4, 1, 5}, {6, 2, 7, 3}, {1, 5, 0, 4}, {7, 3, 6, 2}};
-    uint32_t ink = spread(color);
-    uint16_t height = extent.bottom > extent.top ? (uint16_t)(extent.bottom - extent.top) : 0u;
+// The trace's colour laid over what is there: `over` is the colour times its
+// share of 32, `rest` what is left of 32.
+typedef struct { uint32_t over, rest; } wash_t;
 
-    for (uint16_t row = 1; row < height; ++row) {
-        int16_t y = (int16_t)(extent.top + row), left = x0, right = (int16_t)(x0 + (int16_t)count - 1);
-        uint16_t *p = lcd_span(y, &left, &right);
-        uint32_t alpha = (uint32_t)STRONGEST * (height - row) / height;
-        uint32_t a[4];
-        if (!p) continue;
-        for (uint8_t i = 0; i < 4u; ++i) a[i] = (alpha + bayer[y & 3][i]) >> 3; // of 32
-        for (const scope_column_t *c = columns + (left - x0); left <= right; ++left, ++p, ++c) {
-            if (c->bottom >= y) continue;
-            uint32_t k = a[left & 3];
-            uint32_t v = ((spread(*p) * (32u - k) + ink * k) >> 5) & FIELDS;
-            *p = (uint16_t)(v | v >> 16);
-        }
-    }
-}
-
-// Rows of a column's side that the neighbour leaves free, softly.
-static void side(int16_t x, scope_column_t c, scope_column_t next, int16_t top, int16_t bottom, uint16_t color) {
-    int16_t lo = c.top < top ? top : c.top, hi = c.bottom > bottom ? bottom : c.bottom;
-    for (int16_t y = lo; y <= hi; ++y) {
-        if (y >= next.top - 1 && y <= next.bottom + 1) {
-            y = (int16_t)(next.bottom + 1);
-            continue;
-        }
-        gfx_mix_pixel(x, y, color, 96);
-    }
+static inline void wash(uint16_t *p, wash_t w) {
+    uint32_t v = ((spread(*p) * w.rest + w.over) >> 5) & FIELDS;
+    *p = (uint16_t)(v | v >> 16);
 }
 
 void scope_trace_draw(const scope_column_t *columns, uint16_t count, int16_t x0,
                       int16_t top, int16_t bottom, uint16_t color) {
-    static const uint8_t halo[SCOPE_TRACE_HALO] = {128, 40};
+    enum { NEAR = 16, FAR = 5, BESIDE = 12 }; // of 32: first and second pixel off the line, and at its sides
+    const uint32_t ink = spread(color);
+    const wash_t near = {ink * NEAR, 32 - NEAR}, distant = {ink * FAR, 32 - FAR}, beside = {ink * BESIDE, 32 - BESIDE};
+    int16_t left = x0, right = (int16_t)(x0 + (int16_t)count - 1);
 
     if (lcd_collecting()) {
         scope_column_t e = scope_trace_extent(columns, count, (uint8_t)top, (uint8_t)bottom);
         if (e.top <= e.bottom) lcd_mark_dirty((uint16_t)x0, e.top, count, (uint16_t)(e.bottom - e.top + 1));
         return;
     }
-    for (uint16_t i = 0; i < count; ++i) {
-        int16_t x = (int16_t)(x0 + i);
-        scope_column_t c = columns[i];
-        for (uint8_t d = 0; d < SCOPE_TRACE_HALO; ++d) {
-            int16_t up = (int16_t)(c.top - 1 - d), down = (int16_t)(c.bottom + 1 + d);
-            if (up >= top && up <= bottom) gfx_mix_pixel(x, up, color, halo[d]);
-            if (down >= top && down <= bottom) gfx_mix_pixel(x, down, color, halo[d]);
+    uint16_t *plot = count ? lcd_window(&left, &top, &right, &bottom) : 0;
+    if (!plot) return;
+    for (int32_t pass = 0; pass < 2; ++pass) { // the soft edge first, the solid line over it
+        uint16_t *head = plot;
+        for (int32_t i = left - x0; i <= right - x0; ++i, ++head) {
+            const scope_column_t c = columns[i];
+            if (pass) {
+                int32_t lo = c.top < top ? top : c.top, hi = c.bottom > bottom ? bottom : c.bottom;
+                uint16_t *p = head + (lo - top) * (int32_t)LCD_WIDTH;
+                for (; lo <= hi; ++lo, p += LCD_WIDTH) *p = color;
+                continue;
+            }
+            for (int32_t y = c.top - SCOPE_TRACE_HALO; y < c.top; ++y)
+                if (y >= top && y <= bottom) wash(head + (y - top) * (int32_t)LCD_WIDTH, y == c.top - 1 ? near : distant);
+            for (int32_t y = c.bottom + 1; y <= c.bottom + SCOPE_TRACE_HALO; ++y)
+                if (y >= top && y <= bottom) wash(head + (y - top) * (int32_t)LCD_WIDTH, y == c.bottom + 1 ? near : distant);
+            // What a neighbour covers beyond this column's own soft edge.
+            for (int32_t side = -1; side <= 1; side += 2) {
+                if (i + side < 0 || i + side >= count) continue;
+                const scope_column_t n = columns[i + side];
+                int32_t lo = n.top < top ? top : n.top, hi = n.bottom > bottom ? bottom : n.bottom;
+                for (int32_t y = lo; y <= hi; ++y) {
+                    if (y >= c.top - 1 && y <= c.bottom + 1) {
+                        y = c.bottom + 1;
+                        continue;
+                    }
+                    wash(head + (y - top) * (int32_t)LCD_WIDTH, beside);
+                }
+            }
         }
-        if (i) side((int16_t)(x - 1), c, columns[i - 1u], top, bottom, color);
-        if (i + 1u < count) side((int16_t)(x + 1), c, columns[i + 1u], top, bottom, color);
-    }
-    // The solid line last; equal neighbours in one go.
-    for (uint16_t i = 0; i < count;) {
-        uint16_t end = (uint16_t)(i + 1u);
-        int16_t lo = columns[i].top, hi = columns[i].bottom;
-        while (end < count && columns[end].top == lo && columns[end].bottom == hi) ++end;
-        if (lo < top) lo = top;
-        if (hi > bottom) hi = bottom;
-        if (lo <= hi) lcd_rect((uint16_t)(x0 + i), (uint16_t)lo, (uint16_t)(end - i), (uint16_t)(hi - lo + 1), color);
-        i = end;
     }
 }

@@ -43,7 +43,7 @@ typedef struct {
 } dirty_rect_t;
 
 #if LCD_USE_FRAMEBUFFER
-static uint16_t frame_buffer[LCD_WIDTH * LCD_HEIGHT];
+static uint16_t frame_buffer[LCD_WIDTH * LCD_HEIGHT] __attribute__((aligned(4)));
 static uint16_t *band_buffer = frame_buffer;
 #else
 static uint16_t band_buffers[2][LCD_WIDTH * LCD_BAND_HEIGHT];
@@ -225,6 +225,17 @@ static void lcd_rect_direct(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint
     }
 }
 
+void lcd_fill_pattern(uint16_t *p, int16_t x0, int16_t x1, const lcd_four_t *four) {
+    for (; (x0 & 3) && x0 <= x1; ++x0) *p++ = four->c[x0 & 3];
+    lcd_four_t pattern = *four;
+    for (; x0 + 15 <= x1; x0 = (int16_t)(x0 + 16), p += 16) {
+        lcd_four_t *q = (lcd_four_t *)p;
+        q[0] = q[1] = q[2] = q[3] = pattern;
+    }
+    for (; x0 + 3 <= x1; x0 = (int16_t)(x0 + 4), p += 4) *(lcd_four_t *)p = pattern;
+    for (; x0 <= x1; ++x0) *p++ = pattern.c[x0 & 3];
+}
+
 static void lcd_rect_band(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
     if (!w || !h || x > band_x1 || y > band_y1) {
         return;
@@ -249,11 +260,11 @@ static void lcd_rect_band(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16
         return;
     }
 
-    for (uint16_t row = y; row <= y1; ++row) {
-        uint32_t offset = (uint32_t)(row - band_y0) * LCD_WIDTH + x;
-        for (uint16_t col = x; col <= x1; ++col) {
-            band_buffer[offset++] = color;
-        }
+    const lcd_four_t four = {{color, color, color, color}};
+    uint16_t *p = &band_buffer[(uint32_t)(y - band_y0) * LCD_WIDTH + x];
+    for (uint16_t row = y; row <= y1; ++row, p += LCD_WIDTH) {
+        if (x == x1) *p = color;
+        else lcd_fill_pattern(p, (int16_t)x, (int16_t)x1, &four);
     }
 }
 
@@ -722,8 +733,19 @@ void lcd_pixel(int16_t x, int16_t y, uint16_t color) {
 }
 
 uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1) {
-    if (lcd_pass != LCD_PASS_RENDER || y < (int16_t)band_y0 || y > (int16_t)band_y1) {
+    int16_t y0 = y;
+    return lcd_window(x0, &y0, x1, &y);
+}
+
+uint16_t *lcd_window(int16_t *x0, int16_t *y0, int16_t *x1, int16_t *y1) {
+    if (lcd_pass != LCD_PASS_RENDER) {
         return 0;
+    }
+    if (*y0 < (int16_t)band_y0) {
+        *y0 = (int16_t)band_y0;
+    }
+    if (*y1 > (int16_t)band_y1) {
+        *y1 = (int16_t)band_y1;
     }
     if (*x0 < (int16_t)band_x0) {
         *x0 = (int16_t)band_x0;
@@ -731,8 +753,8 @@ uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1) {
     if (*x1 > (int16_t)band_x1) {
         *x1 = (int16_t)band_x1;
     }
-    if (*x0 > *x1) {
+    if (*x0 > *x1 || *y0 > *y1) {
         return 0;
     }
-    return &band_buffer[(uint32_t)(y - (int16_t)band_y0) * LCD_WIDTH + (uint16_t)*x0];
+    return &band_buffer[(uint32_t)(*y0 - (int16_t)band_y0) * LCD_WIDTH + (uint16_t)*x0];
 }

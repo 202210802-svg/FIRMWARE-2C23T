@@ -605,7 +605,7 @@ enum {
     // The status-bar battery turns amber, then red with an alert icon.
     BATTERY_WARN_PCT = 20,
     BATTERY_LOW_PCT = 10,
-    SCOPE_FRAME_MS = 40,
+    SCOPE_FRAME_MS = 20, // the main loop looks every 20 ms
     SCOPE_STUB_FRAME_MS = 90,
     DMM_FAST_RENDER_MS = 80,
     DMM_STATS_ZERO_RESET_SAMPLES = 8,
@@ -1940,7 +1940,6 @@ static void ui_draw_fft_view(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh)
         columns[i].bottom = y < prev ? prev : y;
         prev = y;
     }
-    scope_trace_fill(columns, FFT_COLUMNS, (int16_t)x0, (scope_column_t){(uint8_t)top, (uint8_t)bottom}, color);
     // Columns resting on the axis are the absence of a signal, not a line.
     scope_trace_draw(columns, FFT_COLUMNS, (int16_t)x0, (int16_t)top, (int16_t)(bottom - 1u), color);
     fft_draw_cursors(x0, top, h);
@@ -2414,8 +2413,6 @@ static void ui_draw_bode(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
             g_prev = g;
             p_prev = q;
         }
-        scope_trace_fill(gain, count, (int16_t)gx, (scope_column_t){(uint8_t)gy, (uint8_t)(gy + mag_h)}, mag_color);
-        scope_trace_fill(phase, count, (int16_t)gx, (scope_column_t){(uint8_t)phase_y, (uint8_t)(phase_y + phase_h)}, phase_color);
         scope_trace_draw(gain, count, (int16_t)gx, (int16_t)gy, (int16_t)(gy + mag_h), mag_color);
         scope_trace_draw(phase, count, (int16_t)gx, (int16_t)phase_y, (int16_t)(phase_y + phase_h - 1u), phase_color);
     }
@@ -4737,22 +4734,9 @@ static uint16_t scope_slow_roll_interval_ms(void) {
     return sample_ms < SCOPE_SLOW_ROLL_MIN_MS ? SCOPE_SLOW_ROLL_MIN_MS : sample_ms;
 }
 
-static uint16_t scope_normal_frame_interval_ms(void) {
-    uint8_t timebase = scope_safe_timebase();
-
-    if (timebase >= 15u && timebase <= 18u) {
-        return 20u;
-    }
-    if (timebase >= 13u) {
-        return 30u;
-    }
-    return SCOPE_FRAME_MS;
-}
-
 static uint16_t scope_frame_interval_ms(void) {
     if (scope_slow_roll_active()) return scope_slow_roll_interval_ms();
-    if (ui.scope_trigger_mode == SCOPE_TRIGGER_AUTO && scope_auto_sweep == SWEEP_RETRY) return 20u;
-    return scope_normal_frame_interval_ms();
+    return SCOPE_FRAME_MS;
 }
 
 static void scope_slow_roll_update_stats(void) {
@@ -6583,18 +6567,12 @@ static void scope_yt_prepare_damage(void) {
         int16_t center = scope_channel_center(scope_channel_base_center_for(ch), ch);
         const scope_trace_cache_t *trace = scope_trace_prepare(ch, PLOT_X, center, height, PLOT_W, first, last);
         scope_column_t *painted = scope_painted.columns[ch];
-        scope_column_t old = scope_trace_extent(painted, trace->count, first, last);
-        scope_column_t new = scope_trace_extent(trace->columns, trace->count, first, last);
-        // The light under a trace is graded over its whole height.
-        uint8_t regrade = old.top != new.top || old.bottom != new.bottom;
-        int foot = (old.bottom > new.bottom ? old.bottom : new.bottom) + SCOPE_TRACE_HALO;
         for (uint16_t i = 0; i < trace->count; ++i) {
             scope_column_t next = trace->columns[i];
-            if (scope_partial && (regrade || painted[i].top != next.top || painted[i].bottom != next.bottom)) {
+            if (scope_partial && (painted[i].top != next.top || painted[i].bottom != next.bottom)) {
                 int lo = painted[i].top < next.top ? painted[i].top : next.top;
                 int hi = painted[i].bottom > next.bottom ? painted[i].bottom : next.bottom;
-                scope_damage_include(PLOT_X + i - 1, lo - SCOPE_TRACE_HALO, PLOT_X + i + 1,
-                                     hi + SCOPE_TRACE_HALO > foot ? hi + SCOPE_TRACE_HALO : foot);
+                scope_damage_include(PLOT_X + i - 1, lo - SCOPE_TRACE_HALO, PLOT_X + i + 1, hi + SCOPE_TRACE_HALO);
             }
             painted[i] = next;
         }
@@ -6675,20 +6653,10 @@ static const scope_trace_cache_t *scope_visible_trace(uint8_t ch, int16_t center
     return trace->count < 2u ? 0 : trace;
 }
 
-// The light under both traces first, so that neither dims the other's line.
 static void draw_scope_traces(const int16_t centers[2], uint16_t gy, uint16_t gh) {
-    for (uint8_t pass = 0; pass < 2u; ++pass) {
-        for (uint8_t ch = 0; ch < 2u; ++ch) {
-            const scope_trace_cache_t *trace = scope_visible_trace(ch, centers[ch], gy, gh);
-            uint16_t color = ch ? C_CH2 : C_CH1;
-            if (!trace) continue;
-            if (pass) {
-                scope_trace_draw(trace->columns, trace->count, trace->x0, trace->min_y, trace->max_y, color);
-            } else {
-                scope_trace_fill(trace->columns, trace->count, trace->x0,
-                                 scope_trace_extent(trace->columns, trace->count, (uint8_t)trace->min_y, (uint8_t)trace->max_y), color);
-            }
-        }
+    for (uint8_t ch = 0; ch < 2u; ++ch) {
+        const scope_trace_cache_t *trace = scope_visible_trace(ch, centers[ch], gy, gh);
+        if (trace) scope_trace_draw(trace->columns, trace->count, trace->x0, trace->min_y, trace->max_y, ch ? C_CH2 : C_CH1);
     }
 }
 
@@ -7083,9 +7051,6 @@ static void draw_gen_wave_preview(uint16_t x, uint16_t y, uint16_t w, uint16_t h
         int16_t next = gen_wave_preview_y((uint16_t)(px + 1u), plot_w, center_y, amp);
         int16_t lo = prev < next ? prev : next, hi = prev < next ? next : prev;
         int16_t at = (int16_t)(plot_x0 + px);
-        // Light between the curve and the middle, strongest at the curve.
-        if (hi + 1 < center_y) gfx_fade(at, (int16_t)(hi + 1), 1, (uint16_t)(center_y - hi - 1), D_GEN, 96, 4);
-        if (lo > center_y + 1) gfx_fade(at, (int16_t)(center_y + 1), 1, (uint16_t)(lo - center_y - 1), D_GEN, 4, 96);
         skin_curve_column(at, lo, (int16_t)(hi + 1), D_GEN);
         prev = next;
     }
@@ -7977,8 +7942,6 @@ static void ui_render_dispatch(void *ctx) {
 
 static void scope_draw_plot(void *ctx) {
     (void)ctx;
-    lcd_rect(scope_damage.x0, scope_damage.y0, scope_damage.x1 - scope_damage.x0 + 1,
-             scope_damage.y1 - scope_damage.y0 + 1, D_BG);
     draw_scope_immersive();
 }
 

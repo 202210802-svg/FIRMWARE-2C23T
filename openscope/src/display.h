@@ -37,3 +37,12 @@ void lcd_pixel(int16_t x, int16_t y, uint16_t color);
 // narrows x0..x1 and returns the pixel at x0. Null when nothing is left, and
 // outside a render pass.
 uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1);
+// The same for a rectangle: its next rows follow LCD_WIDTH pixels apart.
+uint16_t *lcd_window(int16_t *x0, int16_t *y0, int16_t *x1, int16_t *y1);
+
+// Four pixels side by side, moved as two words: only for columns that are
+// multiples of four, which are word aligned in the framebuffer.
+typedef struct { uint16_t c[4]; } __attribute__((aligned(4))) lcd_four_t;
+// Columns x0..x1 from p on, each with the colour of its place in the pattern
+// (column & 3).
+void lcd_fill_pattern(uint16_t *p, int16_t x0, int16_t x1, const lcd_four_t *four);

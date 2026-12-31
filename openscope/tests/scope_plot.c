@@ -72,9 +72,7 @@ static void test_graticule(void) {
 
 static void draw_picture(void *ctx) {
     const scope_column_t *columns = ctx;
-    scope_column_t extent = scope_trace_extent(columns, LCD_WIDTH, 25, 198);
     scope_grid_draw(SCOPE_GRID_BLUE, 24, 176, 176);
-    scope_trace_fill(columns, LCD_WIDTH, 0, extent, C_CH1);
     scope_trace_draw(columns, LCD_WIDTH, 0, 25, 198, C_CH1);
 }
 

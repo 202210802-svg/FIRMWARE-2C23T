@@ -1,11 +1,11 @@
 # F2C23T Custom Firmware
 
-> **Modified version (r3), December 2026.** Based on
+> **Modified version (r4), December 2026.** Based on
 > [OpenScope-2C23T](https://github.com/rosenrot00/OpenScope-2C23T) v2026.12.10, GPL-3.0. Changes: a new look for every
 > screen, an oscilloscope that uses the full width with a 10×8 graticule and three backgrounds, components drawn next to
 > the multimeter's reading (a resistor shows the colour code of the measured value), a trigger level in steps that
-> follow V/div, an FFT view of its own in dB, and measurements as plain text on the picture. Tested on a PC only, not yet on a
-> device.
+> follow V/div, an FFT view of its own in dB, measurements as plain text on the picture, and drawing that takes a fraction
+> of the time (up to about 40 pictures a second). r3 runs on an HW4.0 device; r4 has been tested on a PC only.
 
 Custom firmware for the F2C23T handheld multimeter, oscilloscope, and signal generator.
 
@@ -73,7 +73,7 @@ Every tool uses one visual language: a header (tool name, USB, charging and batt
 - **Resistor colour code:** in resistance mode the drawn resistor carries the bands of the measured value: two digits, the multiplier (gold and silver below 10 Ω) and gold for the tolerance. They change with the reading. OL has no bands.
 - **Continuity:** in the Diode / Continuity mode the resistance stays the big number; below 50 Ω it turns green and a small CLOSED appears.
 - **Live wire:** put the red lead in the V jack and touch the probe tip to the wire. It is a single-probe phase check, so confirm with a voltage measurement.
-- **Oscilloscope:** a full-width graticule of 10×8 divisions with five subdivisions each. Lines fall exactly on whole divisions of the time/div and V/div settings, and the channels start one division above and below the middle, on a line. Numbered channel tags, a dashed trigger level with its value and edge icon, measurements as plain text on the picture with nothing behind them (FFT and Bode end above them, so that their axis labels stay clear), and keys with CH1/CH2 V/div, the timebase and RUN/HOLD/ROLL. The Analytical / Math, FFT and Bode views use the same style.
+- **Oscilloscope:** a full-width graticule of 10×8 divisions with five subdivisions each. Lines fall exactly on whole divisions of the time/div and V/div settings, and the channels start one division above and below the middle, on a line. Traces are plain lines with nothing under them. Numbered channel tags, a dashed trigger level with its value and edge icon, measurements as plain text on the picture with nothing behind them (FFT and Bode end above them, so that their axis labels stay clear), and keys with CH1/CH2 V/div, the timebase and RUN/HOLD/ROLL. The Analytical / Math, FFT and Bode views use the same style.
 - **Oscilloscope background:** long-press `CH1` and use Left/Right on **Background** to choose **Blue**, **Amber** or **Black** (lines only). The choice is saved.
 - **Signal generator:** a waveform card with a live preview, an Output card (green when on), and digit-by-digit editors for frequency, duty cycle and amplitude. The frequency editor uses seven digits in Hz, from `0,000,001` to `2,000,000`. Select a digit with left/right and adjust it with up/down. The separator commas are not editable.
 - **Settings:** tiles with icons and level meters, an info card (firmware version, hardware revision, free USB space), and confirmation dialogs.

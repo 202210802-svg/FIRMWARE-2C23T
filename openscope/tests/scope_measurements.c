@@ -115,6 +115,8 @@ void compute_fft_bin(const float *input_real, uint16_t count, uint8_t window_typ
 uint8_t lcd_collecting(void) { return 0; }
 void lcd_mark_dirty(uint16_t x, uint16_t y, uint16_t w, uint16_t h) { (void)x; (void)y; (void)w; (void)h; }
 uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1) { (void)y; (void)x0; (void)x1; return 0; }
+uint16_t *lcd_window(int16_t *x0, int16_t *y0, int16_t *x1, int16_t *y1) { (void)x0; (void)y0; (void)x1; (void)y1; return 0; }
+void lcd_fill_pattern(uint16_t *p, int16_t x0, int16_t x1, const lcd_four_t *four) { (void)p; (void)x0; (void)x1; (void)four; }
 void lcd_pixel(int16_t x, int16_t y, uint16_t color) { (void)x; (void)y; (void)color; }
 void lcd_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
     (void)x; (void)y; (void)w; (void)h; (void)color;

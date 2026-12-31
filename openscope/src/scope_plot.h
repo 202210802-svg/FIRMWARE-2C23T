@@ -32,8 +32,6 @@ typedef struct { uint8_t top, bottom; } scope_column_t;
 
 // Highest and lowest row a trace reaches inside the plot rows top..bottom.
 scope_column_t scope_trace_extent(const scope_column_t *columns, uint16_t count, uint8_t top, uint8_t bottom);
-// Light under the trace, fading out towards its lowest point.
-void scope_trace_fill(const scope_column_t *columns, uint16_t count, int16_t x0, scope_column_t extent, uint16_t color);
 // The trace itself with a soft edge. Reaches SCOPE_TRACE_HALO pixels further
 // than the columns in every direction, but never outside top..bottom.
 enum { SCOPE_TRACE_HALO = 2 };

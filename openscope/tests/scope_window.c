@@ -174,7 +174,7 @@ static void test_auto_sweep(void) {
     assert(scope_frame_interval_ms() == 20u);
     t += SCOPE_AUTO_SWEEP_CYCLES - 1u; // Cross the cycle-counter wrap.
     assert(scope_trigger_accepts_capture(1, t));
-    assert(scope_frame_interval_ms() == scope_normal_frame_interval_ms());
+    assert(scope_frame_interval_ms() == 20u);
     assert(!scope_trigger_accepts_capture(0, t + SCOPE_AUTO_SWEEP_CYCLES - 1u));
     t += SCOPE_AUTO_SWEEP_CYCLES;
     assert(scope_trigger_accepts_capture(0, t));

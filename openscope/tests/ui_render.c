@@ -328,7 +328,7 @@ static key_ink_t key_ink(uint16_t key_x, uint16_t fg, int16_t from_x, int16_t to
 }
 
 static uint8_t key_lamp(uint16_t key_x) {
-    return brightness(frame_buffer[(DMM_KEYS_Y + 1) * LCD_WIDTH + key_x + DMM_KEY_W / 2u]) > brightness(S_LABEL);
+    return brightness(frame_buffer[(DMM_KEYS_Y + 1) * LCD_WIDTH + key_x + DMM_KEY_W / 2u]) > brightness(S_KEY_RIM_HI);
 }
 
 static void test_dmm_softkeys(void) {
@@ -945,13 +945,6 @@ static void test_scope_readout_clock(void) {
 static void test_block_damage(void) {
     setup_block_scope();
     uint16_t center = scope_capture_window_start() + scope_visible_sample_count() / 2u;
-    // Two pulses set how far each trace, and with it the light below, reaches.
-    for (unsigned ch = 0; ch < 2; ++ch) {
-        scope_samples[2u * (center - 60u) + ch] = 100;
-        scope_samples[2u * (center - 50u) + ch] = 160;
-    }
-    ++scope_frame_id;
-    scope_compute_stats();
     check_scope_pixels(0);
     assert(!check_scope_pixels(1));
 
@@ -967,8 +960,63 @@ static void test_block_damage(void) {
     assert(check_scope_pixels(1));
     assert(!check_scope_pixels(1));
 
+    // Moving signals: every partial frame equals a full one.
+    for (unsigned frame = 1; frame < 30u; ++frame) {
+        for (unsigned i = 0; i < sizeof(scope_samples) / 2u; ++i) {
+            unsigned phase = (i + frame * 7u) % 64u;
+            scope_samples[2u * i] = (uint8_t)(100u + (phase < 32u ? phase : 64u - phase) * (1u + frame % 3u));
+            scope_samples[2u * i + 1u] = (uint8_t)((i + frame * 11u) / 40u & 1u ? 150u : 106u - frame);
+        }
+        ++scope_frame_id;
+        scope_compute_stats();
+        assert(check_scope_pixels(1));
+    }
+
     ui.running = 0; // SINGLE/HOLD must refresh the scale bar.
     check_scope_pixels(0);
+}
+
+// Nothing but the line and its soft edge is laid over the background: the
+// area under a trace stays as it is without the trace.
+static void test_nothing_under_the_traces(void) {
+    static uint8_t near[LCD_HEIGHT][LCD_WIDTH];
+    setup_block_scope();
+    // Nothing drawn over the traces.
+    scope_measure_visible = 0;
+    ui.scope_cursor_mode = SCOPE_CURSOR_OFF;
+    ui.scope_trigger_mode = SCOPE_TRIGGER_FREE;
+    for (unsigned i = 0; i < sizeof(scope_samples) / 2u; ++i) {
+        scope_samples[2u * i] = (uint8_t)(i / 30u & 1u ? 60u : 200u);
+        scope_samples[2u * i + 1u] = (uint8_t)(i / 47u & 1u ? 90u : 170u);
+    }
+    ++scope_frame_id;
+    scope_compute_stats();
+    for (uint8_t ch = 0; ch < 2u; ++ch) { // one at a time: they cross
+        scope_hide_traces = ch ? 1u : 2u;
+        ui_render_job(UI_RENDER_FULL);
+        memcpy(previous_frame, frame_buffer, sizeof(previous_frame));
+        memset(near, 0, sizeof(near));
+        for (int y = PLOT_Y; y < PLOT_Y + PLOT_H; ++y) {
+            for (int x = PLOT_X; x < PLOT_X + PLOT_W; ++x) {
+                if (previous_frame[y * (int)LCD_WIDTH + x] != (ch ? C_CH2 : C_CH1)) continue;
+                for (int v = y - SCOPE_TRACE_HALO; v <= y + SCOPE_TRACE_HALO; ++v)
+                    for (int u = x - 1; u <= x + 1; ++u)
+                        if (v >= 0 && v < (int)LCD_HEIGHT && u >= 0 && u < (int)LCD_WIDTH) near[v][u] = 1;
+            }
+        }
+        scope_hide_traces = 3;
+        ui_render_job(UI_RENDER_FULL);
+        unsigned changed = 0;
+        for (int y = PLOT_Y; y < PLOT_Y + PLOT_H; ++y) {
+            for (int x = PLOT_X; x < PLOT_X + PLOT_W; ++x) {
+                uint8_t differs = previous_frame[y * (int)LCD_WIDTH + x] != frame_buffer[y * (int)LCD_WIDTH + x];
+                assert(!differs || near[y][x]);
+                changed += differs;
+            }
+        }
+        assert(changed > 1000u);
+    }
+    scope_hide_traces = 0;
 }
 
 static void test_fft_history_per_capture(void) {
@@ -1080,6 +1128,7 @@ int main(void) {
     test_picture_matches_the_graticule();
     test_scope_status_scale();
     test_block_damage();
+    test_nothing_under_the_traces();
     test_scope_readout_clock();
     test_fft_history_per_capture();
     test_fft_view();

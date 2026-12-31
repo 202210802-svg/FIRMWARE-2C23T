@@ -118,6 +118,16 @@ layout: f2c23t_hello.bin 269018 B / 495616 B app slot (54.3%)
 layout: app 0x8007000..0x8080000  stage 0x8080000..0x80f9000  bank 2
 ```
 
+## The fast part of the flash
+
+With 224 KiB of SRAM enabled, only the first 128 KiB of flash
+(`0x08000000`–`0x08020000`) are read without wait states. Code and constants
+beyond run at 0.4 times the speed ([Artery FAQ0069](https://www.arterychip.com/download/FAQ/FAQ0069_Zero_wait_and_Non-zero%20wait_EN_V2.0.1.pdf)).
+`linker.ld` therefore places everything that runs for every picture first: the
+drawing code, the scope's sampling and measurements, and the fonts of the
+readings. The link fails if that group (up to `__fast_end`) grows past
+`0x08020000`. Menus, settings, updates and the FPGA image come last.
+
 ## RAM cost of staging
 
 Staging records what has already reached flash, so that a host rewriting a

@@ -95,9 +95,9 @@ typedef struct { uint8_t r, g, b; } rgb_t;
 
 enum { TONE_BODY = BAND_SILVER + 1, TONE_WIRE, TONE_BLACK, TONE_COPPER };
 static const rgb_t tones[] = {
-    {30, 30, 34}, {122, 66, 28}, {206, 38, 34}, {240, 122, 24}, {248, 208, 32}, {34, 156, 74},
-    {40, 96, 214}, {142, 66, 200}, {140, 146, 154}, {244, 244, 244}, {216, 170, 52}, {198, 204, 212},
-    {222, 188, 142}, {190, 196, 204}, {46, 50, 58}, {226, 138, 62},
+    {20, 20, 26}, {136, 60, 8}, {232, 14, 14}, {255, 116, 0}, {255, 216, 0}, {0, 172, 64},
+    {0, 88, 255}, {156, 32, 232}, {136, 146, 158}, {255, 255, 255}, {236, 168, 8}, {198, 206, 218},
+    {240, 188, 116}, {186, 198, 212}, {30, 38, 56}, {255, 128, 24},
 };
 
 // Light across a cylinder, top to bottom, 128 = the colour itself.
@@ -138,9 +138,11 @@ static void wire(int16_t x0, int16_t x1, int16_t cy) {
     for (; x0 <= x1; ++x0) body_column(x0, cy, 6, TONE_WIRE);
 }
 
+// Collecting, or the component lies outside the part being drawn.
 static uint8_t mark_component(int16_t x0, int16_t x1, int16_t cy, uint8_t r) {
     if (!lcd_collecting()) {
-        return 0;
+        int16_t y0 = (int16_t)(cy - r - 4), y1 = (int16_t)(cy + r + 10); // with its shadow
+        return !lcd_window(&x0, &y0, &x1, &y1);
     }
     lcd_mark_dirty((uint16_t)x0, (uint16_t)(cy - r - 1), (uint16_t)(x1 - x0 + 1), (uint16_t)(2u * r + 3u));
     return 1;
@@ -224,7 +226,7 @@ void skin_battery(int16_t x0, int16_t x1, int16_t cy) {
 // Every pixel is turned back into the can's own axes: v across, u along.
 void skin_capacitor(int16_t cx, int16_t cy, const char *label) {
     enum { COS = 232, SIN = 108, R = 20, HALF = 25, OVAL = 7, REACH_X = 34, REACH_Y = 39, TEXT_W = 44, TEXT_H = 13 };
-    static const rgb_t blue = {38, 84, 196}, silver = {204, 212, 222}, top = {186, 194, 204};
+    static const rgb_t blue = {0, 76, 240}, silver = {204, 212, 222}, top = {186, 194, 204};
     uint8_t text[TEXT_W * TEXT_H];
     int16_t text_w = (int16_t)gfx_text_width(&font_small, label);
 
@@ -232,6 +234,9 @@ void skin_capacitor(int16_t cx, int16_t cy, const char *label) {
         lcd_mark_dirty((uint16_t)(cx - REACH_X), (uint16_t)(cy - REACH_Y), 2 * REACH_X + 8, 2 * REACH_Y + 8);
         return;
     }
+    int16_t x0 = (int16_t)(cx - REACH_X), x1 = (int16_t)(cx + REACH_X + 8);
+    int16_t y0 = (int16_t)(cy - REACH_Y), y1 = (int16_t)(cy + REACH_Y + 20);
+    if (!lcd_window(&x0, &y0, &x1, &y1)) return;
     gfx_text_mask(&font_small, text_w <= TEXT_W ? label : "", text, TEXT_W, TEXT_H);
     // The leads leave the lower end along the axis.
     for (int8_t side = -1; side <= 1; side = (int8_t)(side + 2)) {
@@ -305,8 +310,6 @@ void skin_sine(int16_t x0, int16_t x1, int16_t cy, uint8_t amp, uint16_t color) 
     }
     for (int16_t x = x0; x <= x1; ++x) {
         int16_t y = (int16_t)(cy - sine64((x - x0) * 3 / 2) * amp / 127);
-        if (y < cy) gfx_fade(x, (int16_t)(y + 1), 1, (uint16_t)(cy - y), color, 80, 0);
-        else gfx_fade(x, cy, 1, (uint16_t)(y - cy), color, 0, 80);
         skin_curve_column(x, y < prev ? y : prev, y < prev ? prev : y, color);
         prev = y;
     }
@@ -323,7 +326,6 @@ void skin_charge_curve(int16_t x0, int16_t x1, int16_t y0, int16_t y1, uint16_t 
         int32_t t = (x - x0) * 512 / w - 256; // flat under the number, then rising
         if (t < 0) t = 0;
         int16_t y = (int16_t)(y0 - (y0 - y1) * (t * t / 256 * (768 - 2 * t) / 256) / 256);
-        gfx_fade(x, (int16_t)(y + 1), 1, (uint16_t)(y0 - y + 1), color, 56, 8);
         skin_curve_column(x, y < prev ? y : prev, y < prev ? prev : y, color);
         prev = y;
     }
