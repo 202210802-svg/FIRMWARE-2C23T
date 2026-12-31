@@ -9049,16 +9049,22 @@ static void ui_apply_saved_runtime_settings(void) {
     scope_cursor_level_sync_screen();
 }
 
+static void scope_set_timebase(uint8_t timebase) {
+    ui.scope_timebase = timebase;
+    scope_h_pos = scope_h_pos_from_value();
+    scope_cursor_time_sync_screen();
+    scope_apply_settings();
+}
+
 static void scope_step_timebase(int8_t dir) {
     scope_auto_cancel();
     if (scope_frame_held()) {
         scope_step_hold_zoom(dir);
         return;
     }
-    cycle_u8(&ui.scope_timebase, SCOPE_TIMEBASE_COUNT, dir);
-    scope_h_pos = scope_h_pos_from_value();
-    scope_cursor_time_sync_screen();
-    scope_apply_settings();
+    uint8_t timebase = ui.scope_timebase;
+    cycle_u8(&timebase, SCOPE_TIMEBASE_COUNT, dir);
+    scope_set_timebase(timebase);
 }
 
 static void scope_adjust_cursor_steps(int8_t dir, uint8_t step) {
@@ -11776,6 +11782,113 @@ void ui_scope_step_vdiv(uint8_t ch, int8_t dir) {
         scope_set_channel_vdiv(ch, range);
         ui_render_mode_content();
     }
+}
+
+// Absolute scope settings for a host that draws its own controls. A frozen
+// capture keeps the settings it was taken with, as it does for the keys.
+static uint8_t scope_remote_ready(void) {
+    return ui.mode == UI_MODE_SCOPE && !scope_auto_zero_active;
+}
+
+void ui_scope_set_timebase(uint8_t timebase) {
+    if (!scope_remote_ready() || scope_frame_held() || timebase >= SCOPE_TIMEBASE_COUNT) return;
+    scope_auto_cancel();
+    if (timebase != ui.scope_timebase) scope_set_timebase(timebase);
+    ui_render_mode_content();
+}
+
+void ui_scope_set_vdiv(uint8_t ch, uint8_t range) {
+    if (!scope_remote_ready() || ch >= 2u || range >= SCOPE_VDIV_COUNT) return;
+    scope_set_channel_vdiv(ch, range);
+    ui_render_mode_content();
+}
+
+void ui_scope_set_channel(uint8_t ch, ui_scope_channel_t option) {
+    if (!scope_remote_ready() || ch >= 2u) return;
+    uint8_t active = ui.active_ch;
+    uint8_t want = option & 1u;
+    ui.active_ch = (uint8_t)(ch + 1u); // the menu actions work on the active channel
+    if (option <= UI_SCOPE_CHANNEL_ON) {
+        if (scope_ch_enabled[ch] != want) scope_toggle_active_channel_enabled();
+    } else if (option <= UI_SCOPE_CHANNEL_DC) {
+        if (scope_coupling_dc[ch] != want) scope_toggle_active_channel_coupling();
+    } else if (scope_probe_x10[ch] != want) {
+        scope_toggle_active_channel_probe();
+    }
+    ui.active_ch = active;
+    ui_render_mode_content();
+}
+
+void ui_scope_set_trigger(ui_scope_trigger_t option) {
+    if (!scope_remote_ready()) return;
+    if (option <= UI_SCOPE_TRIGGER_FREE) {
+        if (ui.scope_trigger_mode != option) {
+            ui.scope_trigger_mode = option;
+            scope_trigger_reset();
+        }
+    } else if (option <= UI_SCOPE_TRIGGER_CH2) {
+        if (scope_trigger_source_index() != option - UI_SCOPE_TRIGGER_CH1) scope_cycle_trigger_source(1);
+    } else if (ui.scope_trigger_edge != option - UI_SCOPE_TRIGGER_RISE) {
+        scope_toggle_trigger_edge();
+    }
+    scope_trace_invalidate();
+    ui_render_mode_content();
+}
+
+void ui_scope_set_trigger_level(int32_t mv) {
+    if (!scope_remote_ready()) return;
+    if (mv > 200000) mv = 200000;
+    if (mv < -200000) mv = -200000;
+    scope_trigger_target_valid = 0;
+    ui.scope_trigger_level = scope_trigger_raw_for_mv(scope_trigger_source_index(), mv);
+    scope_trigger_reset();
+    scope_trace_invalidate();
+    ui_render_mode_content();
+}
+
+void ui_scope_set_h_pos(int32_t pos) {
+    if (!scope_remote_ready()) return;
+    if (pos > SCOPE_H_POS_LIMIT) pos = SCOPE_H_POS_LIMIT;
+    if (pos < -SCOPE_H_POS_LIMIT) pos = -SCOPE_H_POS_LIMIT;
+    scope_h_pos = (int8_t)pos;
+    scope_adjust_h_pos(0);
+    ui_render_mode_content();
+}
+
+ui_scope_state_t ui_scope_state(void) {
+    uint8_t rolling = scope_slow_roll_active();
+    ui_scope_state_t state = {
+        .timebase = scope_view_timebase(),
+        .running = ui.running,
+        .trigger_mode = ui.scope_trigger_mode,
+        .trigger_source = scope_trigger_source_index(),
+        .trigger_edge = ui.scope_trigger_edge,
+        .trigger_mv = scope_trigger_level_mv(scope_trigger_source_index()),
+        .h_pos = scope_h_pos,
+        .frame = scope_frame_id,
+        .record_count = scope_frame_valid && !rolling ? scope_record_count() : 0u,
+        .record_trigger = (uint16_t)(scope_capture_window_start() + scope_trigger_screen_sample_pos()),
+        .sample_ps = rolling ? 0u : (uint32_t)(scope_sample_interval_ns() * 1000.0f + 0.5f),
+    };
+    for (uint8_t ch = 0; ch < 2u; ++ch) {
+        state.channel[ch] = (ui_scope_channel_state_t){
+            .on = scope_ch_enabled[ch],
+            .range = scope_vdiv_ch[ch],
+            .dc = scope_coupling_dc[ch],
+            .x10 = scope_probe_x10[ch],
+            .code_10nv = (uint32_t)(scope_current_scale(ch) * 100000.0f + 0.5f),
+        };
+    }
+    return state;
+}
+
+// The whole capture behind the screen, a piece at a time.
+uint16_t ui_scope_record(uint8_t ch, uint16_t offset, uint8_t *out, uint16_t max) {
+    uint16_t count = scope_frame_valid && !scope_slow_roll_active() ? scope_record_count() : 0u;
+    uint16_t n = 0;
+    if (ch >= 2u || !scope_ch_enabled[ch] || (scope_record_channel && scope_record_channel != ch + 1u)) return 0;
+    while (n < max && offset < count) out[n++] = scope_samples[scope_raw_index(offset++, ch)];
+    return n;
 }
 
 // Remote generator control. These apply from any screen so the output can be

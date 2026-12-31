@@ -2360,6 +2360,15 @@ static uint8_t cdc_parse_u32(const char *text, uint32_t *out) {
     return 1;
 }
 
+static uint8_t cdc_parse_i32(const char *text, int32_t *out) {
+    uint8_t negative = *text == '-';
+    uint32_t value;
+
+    if (!cdc_parse_u32(text + negative, &value) || value > INT32_MAX) return 0;
+    *out = negative ? -(int32_t)value : (int32_t)value;
+    return 1;
+}
+
 static uint16_t cdc_append_u32(char *dst, uint16_t pos, uint32_t value) {
     char digits[10];
     uint8_t count = 0;
@@ -2515,6 +2524,155 @@ static void handle_cdc_mode_command(const char *cmd) {
     }
 }
 
+static uint16_t cdc_append_i32(char *dst, uint16_t pos, int32_t value) {
+    if (value < 0) dst[pos++] = '-';
+    return cdc_append_u32(dst, pos, value < 0 ? 0u - (uint32_t)value : (uint32_t)value);
+}
+
+static uint16_t cdc_append_text(char *dst, uint16_t pos, const char *text) {
+    while (*text) dst[pos++] = *text++;
+    return pos;
+}
+
+static uint16_t cdc_append_fields(char *dst, uint16_t pos, const uint32_t *values, uint8_t count) {
+    for (uint8_t i = 0; i < count; ++i) {
+        dst[pos++] = ',';
+        pos = cdc_append_u32(dst, pos, values[i]);
+    }
+    return pos;
+}
+
+// Everything a host needs to label the trace: the settings, the size of one
+// ADC code and where the whole capture stands.
+// $STATE,<tb>,<run>,<trigger mode>,<source>,<edge>,<level mV>,<h pos>,<frame>,<points>,<trigger point>,<ps per point>
+// $CHAN,<1|2>,<on>,<V/div>,<dc>,<x10>,<10 nV per code>
+static void cdc_send_scope_state(void) {
+    ui_scope_state_t s = ui_scope_state();
+    char buf[96];
+    uint16_t pos = cdc_append_text(buf, 0, "$STATE");
+    pos = cdc_append_fields(buf, pos, (const uint32_t[]){s.timebase, s.running, s.trigger_mode,
+                            s.trigger_source + 1u, s.trigger_edge}, 5);
+    buf[pos++] = ',';
+    pos = cdc_append_i32(buf, pos, s.trigger_mv);
+    buf[pos++] = ',';
+    pos = cdc_append_i32(buf, pos, s.h_pos);
+    pos = cdc_append_fields(buf, pos, (const uint32_t[]){s.frame, s.record_count, s.record_trigger, s.sample_ps}, 4);
+    buf[pos++] = '\r';
+    buf[pos++] = '\n';
+    usb_cdc_send_bytes((const uint8_t *)buf, pos);
+
+    for (uint8_t ch = 0; ch < 2u; ++ch) {
+        const ui_scope_channel_state_t *c = &s.channel[ch];
+        pos = cdc_append_text(buf, 0, "$CHAN");
+        pos = cdc_append_fields(buf, pos, (const uint32_t[]){ch + 1u, c->on, c->range, c->dc, c->x10, c->code_10nv}, 6);
+        pos = cdc_append_text(buf, pos, "\r\n");
+        usb_cdc_send_bytes((const uint8_t *)buf, pos);
+    }
+}
+
+// $REC,<frame>,<1|2>,<offset>,<hex>. A piece without data ends the record. The
+// host asks again when the frame number changes halfway through.
+static void cdc_send_scope_record(uint8_t ch, uint32_t offset) {
+    static const char hex_digits[] = "0123456789ABCDEF";
+    uint8_t raw[128];
+    char buf[40 + sizeof(raw) * 2u];
+    uint16_t count = offset <= UINT16_MAX ? ui_scope_record(ch, (uint16_t)offset, raw, sizeof(raw)) : 0u;
+    uint16_t pos = cdc_append_text(buf, 0, "$REC");
+
+    pos = cdc_append_fields(buf, pos, (const uint32_t[]){ui_scope_state().frame, ch + 1u, offset}, 3);
+    buf[pos++] = ',';
+    for (uint16_t i = 0; i < count; ++i) {
+        buf[pos++] = hex_digits[raw[i] >> 4];
+        buf[pos++] = hex_digits[raw[i] & 15u];
+    }
+    buf[pos++] = '\r';
+    buf[pos++] = '\n';
+    usb_cdc_send_bytes((const uint8_t *)buf, pos);
+}
+
+typedef struct { const char *name; uint8_t value; } cdc_word_t;
+
+static uint8_t cdc_match_word(const char *text, const cdc_word_t *words, uint8_t count, uint8_t *value) {
+    for (uint8_t i = 0; i < count; ++i) {
+        const char *rest = cdc_match_prefix(text, words[i].name);
+        if (rest && cdc_command_end(rest)) {
+            *value = words[i].value;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void handle_cdc_scope_channel(uint8_t ch, const char *text) {
+    static const cdc_word_t words[] = {
+        {"OFF", UI_SCOPE_CHANNEL_OFF}, {"ON", UI_SCOPE_CHANNEL_ON},
+        {"AC", UI_SCOPE_CHANNEL_AC}, {"DC", UI_SCOPE_CHANNEL_DC},
+        {"X1", UI_SCOPE_CHANNEL_X1}, {"X10", UI_SCOPE_CHANNEL_X10},
+    };
+    uint32_t number;
+    uint8_t word;
+
+    if (*text == '+') {
+        ui_scope_step_vdiv(ch, 1);
+    } else if (*text == '-') {
+        ui_scope_step_vdiv(ch, -1);
+    } else if (cdc_match_word(text, words, sizeof(words) / sizeof(words[0]), &word)) {
+        ui_scope_set_channel(ch, (ui_scope_channel_t)word);
+    } else if (cdc_parse_u32(text, &number) && number <= UINT8_MAX) {
+        ui_scope_set_vdiv(ch, (uint8_t)number);
+    }
+}
+
+static void handle_cdc_scope_trigger(const char *text) {
+    static const cdc_word_t words[] = {
+        {"AUTO", UI_SCOPE_TRIGGER_AUTO}, {"NORM", UI_SCOPE_TRIGGER_NORMAL},
+        {"SINGLE", UI_SCOPE_TRIGGER_SINGLE}, {"FREE", UI_SCOPE_TRIGGER_FREE},
+        {"CH1", UI_SCOPE_TRIGGER_CH1}, {"CH2", UI_SCOPE_TRIGGER_CH2},
+        {"RISE", UI_SCOPE_TRIGGER_RISE}, {"FALL", UI_SCOPE_TRIGGER_FALL},
+    };
+    int32_t level;
+    uint8_t word;
+
+    if (cdc_match_word(text, words, sizeof(words) / sizeof(words[0]), &word)) {
+        ui_scope_set_trigger((ui_scope_trigger_t)word);
+    } else if (cdc_parse_i32(text, &level)) {
+        ui_scope_set_trigger_level(level);
+    }
+}
+
+// Handles what follows SCOPE:. The setters change one thing each and answer
+// nothing; SCOPE:? reads all of it back.
+static void handle_cdc_scope_command(const char *cmd) {
+    const char *arg;
+    uint32_t number;
+    int32_t position;
+
+    if ((arg = cdc_match_prefix(cmd, "?")) != 0 && cdc_command_end(arg)) {
+        cdc_send_scope_state();
+    } else if ((arg = cdc_match_prefix(cmd, "REC:")) != 0) {
+        uint8_t ch = (uint8_t)(*arg - '1');
+        if (ch < 2u && arg[1] == ':' && cdc_parse_u32(arg + 2, &number)) cdc_send_scope_record(ch, number);
+    } else if (cdc_match_prefix(cmd, "RUN")) {
+        ui_scope_set_running(1);
+    } else if (cdc_match_prefix(cmd, "STOP")) {
+        ui_scope_set_running(0);
+    } else if (cdc_match_prefix(cmd, "AUTO")) {
+        ui_scope_trigger_auto();
+    } else if ((arg = cdc_match_prefix(cmd, "TB:")) != 0) {
+        if (*arg == '+') ui_scope_step_timebase(1);
+        else if (*arg == '-') ui_scope_step_timebase(-1);
+        else if (cdc_parse_u32(arg, &number) && number <= UINT8_MAX) ui_scope_set_timebase((uint8_t)number);
+    } else if ((arg = cdc_match_prefix(cmd, "CH1:")) != 0) {
+        handle_cdc_scope_channel(0, arg);
+    } else if ((arg = cdc_match_prefix(cmd, "CH2:")) != 0) {
+        handle_cdc_scope_channel(1, arg);
+    } else if ((arg = cdc_match_prefix(cmd, "TRIG:")) != 0) {
+        handle_cdc_scope_trigger(arg);
+    } else if ((arg = cdc_match_prefix(cmd, "POS:")) != 0 && cdc_parse_i32(arg, &position)) {
+        ui_scope_set_h_pos(position);
+    }
+}
+
 static void handle_cdc_rx_command(const char *cmd) {
     const char *arg;
     if (!cmd) return;
@@ -2567,24 +2725,8 @@ static void handle_cdc_rx_command(const char *cmd) {
         // Saves the current screen as IMG_NN.BMP on the USB drive. The reply
         // ($SHOT,OK or $SHOT,ERR) is sent once the file has been written.
         ui_request_screenshot();
-    } else if (cmd[0] == 'S' && cmd[1] == 'C' && cmd[2] == 'O' && cmd[3] == 'P' && cmd[4] == 'E' && cmd[5] == ':') {
-        const char *s = cmd + 6;
-        if (s[0] == 'R' && s[1] == 'U' && s[2] == 'N') {
-            ui_scope_set_running(1);
-        } else if (s[0] == 'S' && s[1] == 'T' && s[2] == 'O' && s[3] == 'P') {
-            ui_scope_set_running(0);
-        } else if (s[0] == 'A' && s[1] == 'U' && s[2] == 'T' && s[3] == 'O') {
-            ui_scope_trigger_auto();
-        } else if (s[0] == 'T' && s[1] == 'B' && s[2] == ':') {
-            if (s[3] == '+') ui_scope_step_timebase(1);
-            else if (s[3] == '-') ui_scope_step_timebase(-1);
-        } else if (s[0] == 'C' && s[1] == 'H' && s[2] == '1' && s[3] == ':') {
-            if (s[4] == '+') ui_scope_step_vdiv(0, 1);
-            else if (s[4] == '-') ui_scope_step_vdiv(0, -1);
-        } else if (s[0] == 'C' && s[1] == 'H' && s[2] == '2' && s[3] == ':') {
-            if (s[4] == '+') ui_scope_step_vdiv(1, 1);
-            else if (s[4] == '-') ui_scope_step_vdiv(1, -1);
-        }
+    } else if ((arg = cdc_match_prefix(cmd, "SCOPE:")) != 0) {
+        handle_cdc_scope_command(arg);
     }
 }
 

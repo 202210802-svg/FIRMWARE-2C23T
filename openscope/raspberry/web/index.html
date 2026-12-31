@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#383c40">
+<title>2C23T</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23002e70'/%3E%3Cpath d='M3 16c4-14 8-14 13 0s9 14 13 0' fill='none' stroke='%23ffc800' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header class="barra">
+  <div class="izquierda">
+    <p class="estado" id="estado" role="status"><i class="punto"></i><span id="estado-texto">Conectando</span></p>
+    <div class="pestanas" role="tablist">
+      <button role="tab" id="tab-osc" aria-controls="panel-osc" aria-selected="true">Osciloscopio</button>
+      <button role="tab" id="tab-gen" aria-controls="panel-gen" aria-selected="false"><i class="punto"></i>Generador</button>
+    </div>
+  </div>
+  <p class="resumen" id="resumen" aria-hidden="true"></p>
+  <button class="tecla icono" id="pantalla-completa" aria-label="Pantalla completa" title="Pantalla completa (F)">
+    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+</header>
+
+<main class="centro">
+  <div class="pantalla" id="pantalla">
+    <canvas id="lienzo"></canvas>
+    <div class="mapa" id="mapa" hidden><i></i></div>
+    <button class="marca canal1" id="marca1" aria-label="Mover el canal 1">CH1</button>
+    <button class="marca canal2" id="marca2" aria-label="Mover el canal 2">CH2</button>
+    <button class="marca-tiempo" id="marca-tiempo" aria-label="Mover el punto de disparo"></button>
+    <button class="marca-nivel" id="marca-nivel" aria-label="Mover el nivel de disparo"><i>T</i></button>
+    <p class="lectura-cursores" id="lectura-cursores" hidden></p>
+    <section class="aviso" id="aviso" hidden>
+      <h2 id="aviso-titulo"></h2>
+      <p id="aviso-texto"></p>
+      <button class="tecla" id="aviso-boton" hidden></button>
+    </section>
+  </div>
+  <div class="lecturas" id="lecturas"></div>
+</main>
+
+<nav class="teclas" id="teclas" aria-label="Pantalla">
+  <div class="grupo" role="radiogroup" aria-label="Vista" id="vistas">
+    <button class="tecla" role="radio" data-vista="onda">Onda</button>
+    <button class="tecla" role="radio" data-vista="espectro">Espectro</button>
+    <button class="tecla" role="radio" data-vista="xy">XY</button>
+  </div>
+  <div class="grupo">
+    <button class="tecla" id="cursores"><svg viewBox="0 0 24 24"><path d="M6 4l12 16M3 6h5M5.5 3.5v5M16 18h5M18.5 15.5v5"/></svg><span>Cursores</span></button>
+    <button class="tecla" data-abre="menu-mediciones" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M2.5 16.5l14-14 5 5-14 14zM6 13l2 2M9 10l3 3M12 7l2 2M15 4l3 3"/></svg><span>Mediciones</span></button>
+    <button class="tecla" data-abre="menu-fondo" aria-expanded="false"><span>Fondo</span></button>
+    <button class="tecla" data-abre="menu-guardar" aria-expanded="false" id="tecla-guardar"><svg class="lleno" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 2v4h8V5zm5 7a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg><span>Guardar</span></button>
+  </div>
+</nav>
+
+<div class="menu" id="menu-mediciones" hidden>
+  <h2>Mediciones en pantalla</h2>
+  <div class="opciones" id="lista-mediciones"></div>
+</div>
+<div class="menu" id="menu-fondo" hidden>
+  <h2>Fondo</h2>
+  <div class="fondos" role="radiogroup" aria-label="Fondo" id="fondos">
+    <button role="radio" data-fondo="negro"><i></i>Negro</button>
+    <button role="radio" data-fondo="azul"><i></i>Azul</button>
+    <button role="radio" data-fondo="ambar"><i></i>Ámbar</button>
+  </div>
+</div>
+<div class="menu" id="menu-guardar" hidden>
+  <h2>Guardar</h2>
+  <div class="fila">
+    <button class="tecla" id="guardar-imagen">Imagen</button>
+    <button class="tecla" id="guardar-datos">Datos de la onda</button>
+  </div>
+  <h2>Registro de mediciones</h2>
+  <p class="nota" id="registro-texto"></p>
+  <div class="fila">
+    <label class="campo">Anotar cada
+      <select id="registro-cada">
+        <option value="0.1">0.1 s</option><option value="1" selected>1 s</option><option value="10">10 s</option>
+        <option value="60">1 min</option><option value="600">10 min</option>
+      </select>
+    </label>
+    <button class="tecla rojo" id="registro-boton">Empezar registro</button>
+  </div>
+  <ul class="archivos" id="archivos"></ul>
+  <label class="casilla"><input type="checkbox" id="coma" checked> Coma decimal, para Excel en español</label>
+</div>
+
+<aside class="panel">
+  <section class="controles" id="panel-osc" role="tabpanel" aria-labelledby="tab-osc">
+    <div class="tarjeta tres">
+      <button class="tecla parar" id="marcha"><svg class="lleno" viewBox="0 0 24 24"><path/></svg><span>Parar</span></button>
+      <button class="tecla" id="auto" title="Ajusta las escalas a la señal">Auto</button>
+      <button class="tecla solo-r5" id="una-vez" title="Espera el siguiente disparo y se detiene">Una vez</button>
+    </div>
+    <div class="tarjeta" id="tiempo">
+      <h2>Tiempo/div</h2>
+      <div class="paso"><button class="tecla" data-d="-1" aria-label="Menos tiempo">−</button><select aria-label="Tiempo por división"></select><button class="tecla" data-d="1" aria-label="Más tiempo">+</button></div>
+    </div>
+    <div class="tarjeta canal canal1" data-canal="1">
+      <h2><button class="interruptor" role="switch" aria-label="Canal 1"><i class="punto"></i>CH1</button></h2>
+      <div class="paso"><button class="tecla" data-d="-1" aria-label="Menos voltios">−</button><select aria-label="Voltios por división del canal 1"></select><button class="tecla" data-d="1" aria-label="Más voltios">+</button></div>
+      <div class="cuatro solo-r5">
+        <div role="radiogroup" aria-label="Acoplamiento del canal 1"><button class="tecla" role="radio" data-o="DC">DC</button><button class="tecla" role="radio" data-o="AC">AC</button></div>
+        <div role="radiogroup" aria-label="Sonda del canal 1"><button class="tecla" role="radio" data-o="X1">×1</button><button class="tecla" role="radio" data-o="X10">×10</button></div>
+      </div>
+    </div>
+    <div class="tarjeta canal canal2" data-canal="2">
+      <h2><button class="interruptor" role="switch" aria-label="Canal 2"><i class="punto"></i>CH2</button></h2>
+      <div class="paso"><button class="tecla" data-d="-1" aria-label="Menos voltios">−</button><select aria-label="Voltios por división del canal 2"></select><button class="tecla" data-d="1" aria-label="Más voltios">+</button></div>
+      <div class="cuatro solo-r5">
+        <div role="radiogroup" aria-label="Acoplamiento del canal 2"><button class="tecla" role="radio" data-o="DC">DC</button><button class="tecla" role="radio" data-o="AC">AC</button></div>
+        <div role="radiogroup" aria-label="Sonda del canal 2"><button class="tecla" role="radio" data-o="X1">×1</button><button class="tecla" role="radio" data-o="X10">×10</button></div>
+      </div>
+    </div>
+    <div class="tarjeta disparo solo-r5" id="disparo">
+      <h2><i class="punto"></i>Disparo</h2>
+      <div class="paso"><button class="tecla" data-d="-1" aria-label="Bajar el nivel">−</button><output id="nivel">0 V</output><button class="tecla" data-d="1" aria-label="Subir el nivel">+</button></div>
+      <div class="cuatro"><div class="todo" role="radiogroup" aria-label="Modo de disparo"><button class="tecla" role="radio" data-o="AUTO">Auto</button><button class="tecla" role="radio" data-o="NORM">Normal</button><button class="tecla" role="radio" data-o="SINGLE">Única</button><button class="tecla" role="radio" data-o="FREE">Libre</button></div></div>
+      <div class="cuatro">
+        <div role="radiogroup" aria-label="Canal de disparo"><button class="tecla" role="radio" data-o="CH1">CH1</button><button class="tecla" role="radio" data-o="CH2">CH2</button></div>
+        <div role="radiogroup" aria-label="Flanco"><button class="tecla" role="radio" data-o="RISE" aria-label="Subida"><svg viewBox="0 0 24 16"><path d="M2 14h5c3 0 7-12 10-12h5"/></svg></button><button class="tecla" role="radio" data-o="FALL" aria-label="Bajada"><svg viewBox="0 0 24 16"><path d="M2 2h5c3 0 7 12 10 12h5"/></svg></button></div>
+      </div>
+    </div>
+    <p class="nota falta-r5">Para manejar desde aquí el disparo, el acoplamiento y la sonda, carga en el equipo el firmware r5.</p>
+  </section>
+
+  <section class="controles" id="panel-gen" role="tabpanel" aria-labelledby="tab-gen" hidden>
+    <div class="tarjeta"><button class="tecla" id="salida" role="switch"><svg viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></svg><span>Salida apagada</span></button></div>
+    <div class="tarjeta">
+      <h2><i class="punto"></i>Onda</h2>
+      <div class="ondas" id="ondas" role="radiogroup" aria-label="Onda"></div>
+    </div>
+    <div class="tarjeta" id="caja-frecuencia">
+      <h2>Frecuencia</h2>
+      <div class="cifras" id="cifras"></div>
+      <div class="junto" id="frecuencias"><button class="tecla" data-hz="50">50 Hz</button><button class="tecla" data-hz="1000">1 kHz</button><button class="tecla" data-hz="10000">10 kHz</button><button class="tecla" data-hz="100000">100 kHz</button><button class="tecla" data-hz="1000000">1 MHz</button></div>
+    </div>
+    <div class="tarjeta">
+      <label class="deslizador" id="caja-voltios"><span>Amplitud <output></output></span><input type="range" min="1" max="33" step="1"></label>
+      <label class="deslizador" id="caja-ciclo"><span>Ciclo <output></output></span><input type="range" min="1" max="100" step="1"></label>
+      <p class="nota" id="nota-salida"></p>
+    </div>
+  </section>
+</aside>
+<script src="app.js"></script>
+</body>
+</html>

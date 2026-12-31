@@ -1,11 +1,12 @@
 # F2C23T Custom Firmware
 
-> **Modified version (r4), December 2026.** Based on
+> **Modified version (r5), December 2026.** Based on
 > [OpenScope-2C23T](https://github.com/rosenrot00/OpenScope-2C23T) v2026.12.10, GPL-3.0. Changes: a new look for every
 > screen, an oscilloscope that uses the full width with a 10×8 graticule and three backgrounds, components drawn next to
 > the multimeter's reading (a resistor shows the colour code of the measured value), a trigger level in steps that
-> follow V/div, an FFT view of its own in dB, measurements as plain text on the picture, and drawing that takes a fraction
-> of the time (up to about 40 pictures a second). r3 runs on an HW4.0 device; r4 has been tested on a PC only.
+> follow V/div, an FFT view of its own in dB, measurements as plain text on the picture, drawing that takes a fraction
+> of the time (up to about 40 pictures a second), and USB commands that let a Raspberry Pi show and control the scope.
+> r3 runs on an HW4.0 device; r4 and r5 have been tested on a PC only.
 
 Custom firmware for the F2C23T handheld multimeter, oscilloscope, and signal generator.
 
@@ -47,7 +48,7 @@ These features extend the stock multimeter, oscilloscope, and signal generator.
 - **Modern interface** for every screen: dark glass panels set into a graphite body, raised keys with a coloured lamp, anti-aliased Inter type, Lucide-style icons, proper unit symbols (Ω, µ, °C) and one colour per tool. See [Interface](#interface).
 - **Multimeter screen** with a large reading, a drawing of what is being measured, a segmented bar graph against the meter's current range (centred on zero in REL mode), a MIN / AVG / MAX row, and a dedicated live-wire card.
 - **Improved oscilloscope controls** with channel menus, trigger setup, move/cursor/measurement menus, rolling display, and clearer scale/readout handling.
-- **Oscilloscope quick controls:** While running in the main scope view, Left/Right adjusts time/div and Up/Down adjusts V/div for the highlighted channel. A short press of `AUTO` centers the 0 V marker when only one channel is enabled. Both channel traces use a one-pixel stroke with a soft edge, and a light below it in Y-T.
+- **Oscilloscope quick controls:** While running in the main scope view, Left/Right adjusts time/div and Up/Down adjusts V/div for the highlighted channel. A short press of `AUTO` centers the 0 V marker when only one channel is enabled. Both channel traces use a one-pixel stroke with a soft edge.
 - **Capture zoom:** In Y-T mode, use Left/Right during HOLD or after a SINGLE capture to inspect the stored samples. Zoom is limited to the recorded buffer. Press Play to resume at the original timebase. Rolling captures stay frozen at their original scale.
 - **Free-running acquisition:** press **TRIGGER**, then use **Up/Down** on **Mode** to select **FREE**. Unlike AUTO, FREE shows each finished acquisition without waiting for an edge. Switching back restores the previous source, edge and level. **Play** starts or holds acquisition without changing the selected trigger or cursor setting.
 - **Oscilloscope baseline calibration:** disconnect the signal and short each selected probe tip to its own ground. Hold `AUTO` in the scope to calibrate all nine voltage ranges on both channels, or open a channel menu first to calibrate only that channel. `MENU` cancels without replacing the previous calibration. This sets zero, not gain.
@@ -55,7 +56,9 @@ These features extend the stock multimeter, oscilloscope, and signal generator.
 - **USB serial (CDC) telemetry and remote control** with 250-point scope traces (25 per division; 300 before the graticule went from 12 to 10 divisions) and signal-generator controls while viewing the scope.
   The community-developed Windows companion [FNIRSI 2C23T Studio](https://github.com/Daddelgreis74/fnirsi-2c23t-studio) uses this interface for live measurements, data logging, remote controls, and screenshots.
   `SCOPE:FREQ?` returns the two frequency readouts as shown on the device, e.g. `$FREQ,0.4Hz,--`. A dash pair means there is no valid measurement. The existing `$SCOPE` stream keeps its integer-Hz format.
+  A program can also set the scope directly and read the whole capture; see [USB serial commands](#usb-serial-commands).
   After a DMM measurement mode change, `$DMM` telemetry reports `HOLD` with an empty value and unit (for example, `$DMM,DCV,,,HOLD`) until the meter sends a valid reading. Temperature units are explicitly `DEGC` and `DEGF`. `GEN:DUTY:<percent>` reports the accepted setting as `$DUTY,<percent>`, also available via `GEN:DUTY:?`, without changing the `$GEN` format.
+- **Raspberry Pi application** ([`raspberry/`](raspberry/LEEME.md), in Spanish): a web page with a large oscilloscope and the generator controls, fed by the USB serial data.
 - **In-app firmware update** by copying a matching `F2C23T*.bin` file to the exposed USB storage.
 - **Screenshot capture** to the device storage by long-pressing `SAVE` (saved as `IMG_NN.BMP`), with the USB `SHOT` command and remote button presses via `KEY:<NAME>`.
 - **Read-only bootloader export** from Settings, with hardware-specific backups and CRC32 metadata.
@@ -137,6 +140,35 @@ CSV requirements:
 - Store no more than eight waveform CSV files in the root directory.
 
 After copying the file, select `ARBITRARY` as the generator waveform. The frequency field becomes the CSV file selector; use the up/down arrow keys to choose a file. The firmware interpolates the supplied samples across the FPGA's 2,048-sample waveform buffer.
+
+## USB Serial Commands
+
+The device is also a serial port over USB (`/dev/ttyACM0` on Linux; the baud rate does not matter). Send one command per write, shorter than 32 bytes. In oscilloscope mode it streams, up to 15 times per second:
+
+- `$SCOPE,<time/div>,<CH1 V/div>,<CH2 V/div>,<f1>,<Vpp1>,<f2>,<Vpp2>,<running>,<CH1 on>,<CH2 on>`
+- `$WAVE,<channel>,<250 points in hex>` for each enabled channel. One byte is one ADC code and 128 is 0 V.
+
+| Command | What it does |
+| --- | --- |
+| `SCOPE:?` | Answers `$STATE` and two `$CHAN` lines, described below |
+| `SCOPE:RUN`, `SCOPE:STOP`, `SCOPE:AUTO` | Start, hold, automatic setup |
+| `SCOPE:TB:<n>` | Time/div, 0 (50 ns) to 25 (10 s). `+` and `-` step |
+| `SCOPE:CH1:<n>` | V/div, 0 (20 mV) to 8 (10 V). `+` and `-` step. The same for `CH2` |
+| `SCOPE:CH1:ON`, `OFF`, `AC`, `DC`, `X1`, `X10` | Channel settings |
+| `SCOPE:TRIG:AUTO`, `NORM`, `SINGLE`, `FREE` | Trigger mode |
+| `SCOPE:TRIG:CH1`, `CH2`, `RISE`, `FALL` | Trigger source and edge |
+| `SCOPE:TRIG:<mV>` | Trigger level at the probe tip |
+| `SCOPE:POS:<n>` | Horizontal position of the trigger, -120 (left) to 120 (right) |
+| `SCOPE:REC:<channel>:<offset>` | Answers `$REC,<frame>,<channel>,<offset>,<up to 128 points in hex>` from the whole capture. No points means the end. Hold first: a different frame number in the middle means that the capture changed |
+| `GEN:RUN`, `GEN:STOP`, `GEN:FREQ:<Hz>`, `GEN:WAVE:<n>`, `GEN:AMP:<tenths of a volt>`, `GEN:DUTY:<percent>`, `GEN:?` | Signal generator |
+| `MODE:SCOPE`, `MODE:GEN`, `MODE:DMM`, `KEY:<NAME>`, `SHOT`, `VER?` | Screen, keys, screenshot and version |
+
+```text
+$STATE,<time/div n>,<running>,<trigger mode>,<source 1|2>,<falling>,<level mV>,<position>,<frame>,<points>,<trigger point>,<ps per point>
+$CHAN,<channel>,<on>,<V/div n>,<DC>,<x10>,<volts per code in units of 10 nV>
+```
+
+A held capture keeps its own time/div, so `SCOPE:TB` waits until it runs again. `make virtual-device` builds this firmware as a PC program behind a pseudo-terminal, to try software without the device: `build/virtual-device /tmp/2c23t` creates the port `/tmp/2c23t`.
 
 ## Build
 

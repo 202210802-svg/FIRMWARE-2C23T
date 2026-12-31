@@ -1,5 +1,5 @@
 PROJECT := f2c23t_hello
-VERSION ?= v2026.12.10-r4
+VERSION ?= v2026.12.10-r5
 BUILD_ROOT ?= build
 BUILD ?= $(BUILD_ROOT)
 DIST ?= dist
@@ -238,6 +238,13 @@ preview: tools/screen_preview.c tools/host_display.h $(UI_TEST_DEPS) src/ui_stat
 	@mkdir -p $(BUILD_ROOT)/preview
 	$(CLANG) -std=c11 -O1 -Wall -Wextra -ffunction-sections -fdata-sections -DHW_TARGET_HW40=1 -DSCOPE_UI_SAFE_STUB=0 -DSCREEN_PREVIEW_DIR='"$(BUILD_ROOT)/preview"' $< $(HOST_TEST_LINK) -o $(BUILD_ROOT)/preview/run
 	$(BUILD_ROOT)/preview/run
+
+# The firmware behind a pseudo-terminal, for trying programs that talk to it.
+.PHONY: virtual-device
+virtual-device: $(BUILD_ROOT)/virtual-device
+$(BUILD_ROOT)/virtual-device: tools/virtual_device.c tools/virtual_usb.c tools/virtual_usb.h tools/host_display.h $(UI_TEST_DEPS) src/usb_msc.c src/usb_msc.h src/ui.h
+	@mkdir -p $(BUILD_ROOT)
+	$(CLANG) -std=c11 -O1 -Wall -Wextra -Wno-unused-function -ffunction-sections -fdata-sections -DHW_TARGET_HW40=1 -DAPP_BASE_ADDR=0x08007000u -DSCOPE_UI_SAFE_STUB=0 tools/virtual_device.c tools/virtual_usb.c $(HOST_TEST_LINK) -o $@
 
 # README screenshots: the preview frames at 2x, pixel-exact (needs Pillow).
 screenshots: preview tools/ppm_to_png.py

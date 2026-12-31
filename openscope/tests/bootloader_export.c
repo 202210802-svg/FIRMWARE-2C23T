@@ -133,6 +133,20 @@ void ui_scope_set_running(uint8_t run) { (void)run; }
 void ui_scope_trigger_auto(void) {}
 void ui_scope_step_timebase(int8_t dir) { (void)dir; }
 void ui_scope_step_vdiv(uint8_t ch, int8_t dir) { (void)ch; (void)dir; }
+static char scope_calls[64]; // The last scope setter with its arguments.
+static ui_scope_state_t remote_scope;
+void ui_scope_set_timebase(uint8_t timebase) { sprintf(scope_calls, "tb %u", timebase); }
+void ui_scope_set_vdiv(uint8_t ch, uint8_t range) { sprintf(scope_calls, "vdiv %u %u", ch, range); }
+void ui_scope_set_channel(uint8_t ch, ui_scope_channel_t option) { sprintf(scope_calls, "channel %u %u", ch, (unsigned)option); }
+void ui_scope_set_trigger(ui_scope_trigger_t option) { sprintf(scope_calls, "trigger %u", (unsigned)option); }
+void ui_scope_set_trigger_level(int32_t mv) { sprintf(scope_calls, "level %ld", (long)mv); }
+void ui_scope_set_h_pos(int32_t pos) { sprintf(scope_calls, "pos %ld", (long)pos); }
+ui_scope_state_t ui_scope_state(void) { return remote_scope; }
+uint16_t ui_scope_record(uint8_t ch, uint16_t offset, uint8_t *out, uint16_t max) {
+    uint16_t n = 0;
+    for (; n < max && offset + n < remote_scope.record_count; ++n) out[n] = (uint8_t)(offset + n + ch * 100u);
+    return n;
+}
 static unsigned screenshot_requests;
 static uint32_t injected_keys;
 void ui_request_screenshot(void) { ++screenshot_requests; }
@@ -561,6 +575,59 @@ static void test_cdc_mode_and_duty(void) {
     assert(cdc_tx_head == sizeof(duty_reply) - 1u);
     assert(!memcmp(cdc_tx_buf, duty_reply, sizeof(duty_reply) - 1u));
     cdc_tx_head = cdc_tx_tail = cdc_tx_busy = 0;
+}
+
+static void test_cdc_scope_reply(const char *command, const char *expected) {
+    size_t n = strlen(expected);
+    cdc_tx_head = cdc_tx_tail = 0;
+    cdc_tx_busy = 1;
+    handle_cdc_rx_command(command);
+    assert(cdc_tx_head == n && !memcmp(cdc_tx_buf, expected, n));
+    cdc_tx_head = cdc_tx_tail = cdc_tx_busy = 0;
+}
+
+static void test_cdc_scope(void) {
+    static const struct { const char *command, *call; } setters[] = {
+        {"SCOPE:TB:0", "tb 0"}, {"SCOPE:TB:25\r\n", "tb 25"}, {"SCOPE:TB:256", ""}, {"SCOPE:TB:3x", ""},
+        {"SCOPE:CH1:8", "vdiv 0 8"}, {"SCOPE:CH2:0", "vdiv 1 0"}, {"SCOPE:CH3:0", ""}, {"SCOPE:CH1:", ""},
+        {"SCOPE:CH1:OFF", "channel 0 0"}, {"SCOPE:CH2:ON\r\n", "channel 1 1"},
+        {"SCOPE:CH1:AC", "channel 0 2"}, {"SCOPE:CH2:DC", "channel 1 3"},
+        {"SCOPE:CH1:X1", "channel 0 4"}, {"SCOPE:CH1:X10", "channel 0 5"}, {"SCOPE:CH1:X100", ""},
+        {"SCOPE:TRIG:AUTO", "trigger 0"}, {"SCOPE:TRIG:NORM", "trigger 1"},
+        {"SCOPE:TRIG:SINGLE", "trigger 2"}, {"SCOPE:TRIG:FREE", "trigger 3"},
+        {"SCOPE:TRIG:CH1", "trigger 4"}, {"SCOPE:TRIG:CH2", "trigger 5"},
+        {"SCOPE:TRIG:RISE", "trigger 6"}, {"SCOPE:TRIG:FALL", "trigger 7"},
+        {"SCOPE:TRIG:-1250", "level -1250"}, {"SCOPE:TRIG:300\r\n", "level 300"},
+        {"SCOPE:TRIG:--3", ""}, {"SCOPE:TRIG:-", ""}, {"SCOPE:TRIG:2147483648", ""}, {"SCOPE:TRIG:", ""},
+        {"SCOPE:POS:-120", "pos -120"}, {"SCOPE:POS:7", "pos 7"}, {"SCOPE:POS:x", ""}, {"SCOPE:", ""},
+    };
+    for (unsigned i = 0; i < sizeof(setters) / sizeof(setters[0]); ++i) {
+        scope_calls[0] = 0;
+        handle_cdc_rx_command(setters[i].command);
+        assert(!strcmp(scope_calls, setters[i].call));
+    }
+
+    msc_test_setup();
+    remote_scope = (ui_scope_state_t){
+        .timebase = 12, .running = 1, .trigger_mode = 2, .trigger_source = 1, .trigger_edge = 1,
+        .h_pos = -120, .frame = 65535, .record_count = 130, .record_trigger = 65, .trigger_mv = -200000,
+        .sample_ps = UINT32_MAX,
+        .channel = {{1, 5, 1, 0, 3770000}, {0, 8, 0, 1, UINT32_MAX}},
+    };
+    test_cdc_scope_reply("SCOPE:?\r\n", "$STATE,12,1,2,2,1,-200000,-120,65535,130,65,4294967295\r\n"
+                                        "$CHAN,1,1,5,1,0,3770000\r\n$CHAN,2,0,8,0,1,4294967295\r\n");
+    test_cdc_scope_reply("SCOPE:?x", "");
+
+    char piece[300];
+    int n = sprintf(piece, "$REC,65535,1,0,");
+    for (unsigned i = 0; i < 128u; ++i) n += sprintf(piece + n, "%02X", i);
+    strcpy(piece + n, "\r\n");
+    test_cdc_scope_reply("SCOPE:REC:1:0", piece);
+    test_cdc_scope_reply("SCOPE:REC:2:128", "$REC,65535,2,128,E4E5\r\n");
+    test_cdc_scope_reply("SCOPE:REC:1:130", "$REC,65535,1,130,\r\n");
+    test_cdc_scope_reply("SCOPE:REC:1:4294967295", "$REC,65535,1,4294967295,\r\n");
+    test_cdc_scope_reply("SCOPE:REC:3:0", "");
+    test_cdc_scope_reply("SCOPE:REC:1", "");
 }
 
 static void msc_test_packet(const uint8_t *data, uint16_t len) {
@@ -1071,6 +1138,7 @@ int main(void) {
     test_cdc_command_dispatch();
     test_cdc_stream_ready();
     test_cdc_mode_and_duty();
+    test_cdc_scope();
     test_deferred_msc_write();
     test_msc_write_failure();
     test_msc_reset_during_write();

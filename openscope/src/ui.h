@@ -27,6 +27,38 @@ void ui_scope_trigger_auto(void);
 void ui_scope_step_timebase(int8_t dir);
 void ui_scope_step_vdiv(uint8_t ch, int8_t dir);
 void ui_request_screenshot(void);
+// Even options clear a setting and odd ones set it.
+typedef enum {
+    UI_SCOPE_CHANNEL_OFF, UI_SCOPE_CHANNEL_ON,
+    UI_SCOPE_CHANNEL_AC, UI_SCOPE_CHANNEL_DC,
+    UI_SCOPE_CHANNEL_X1, UI_SCOPE_CHANNEL_X10,
+} ui_scope_channel_t;
+// The four modes keep the numbers they have in the settings.
+typedef enum {
+    UI_SCOPE_TRIGGER_AUTO, UI_SCOPE_TRIGGER_NORMAL, UI_SCOPE_TRIGGER_SINGLE, UI_SCOPE_TRIGGER_FREE,
+    UI_SCOPE_TRIGGER_CH1, UI_SCOPE_TRIGGER_CH2,
+    UI_SCOPE_TRIGGER_RISE, UI_SCOPE_TRIGGER_FALL,
+} ui_scope_trigger_t;
+typedef struct {
+    uint8_t on, range, dc, x10;
+    uint32_t code_10nv; // One ADC code at the probe tip, in units of 10 nV. Code 128 is 0 V.
+} ui_scope_channel_state_t;
+typedef struct {
+    uint8_t timebase, running, trigger_mode, trigger_source, trigger_edge;
+    int8_t h_pos; // -120 is the left edge of the screen, 120 the right one
+    uint16_t frame, record_count, record_trigger;
+    int32_t trigger_mv;
+    uint32_t sample_ps; // 0 while rolling
+    ui_scope_channel_state_t channel[2];
+} ui_scope_state_t;
+void ui_scope_set_timebase(uint8_t timebase);
+void ui_scope_set_vdiv(uint8_t ch, uint8_t range);
+void ui_scope_set_channel(uint8_t ch, ui_scope_channel_t option);
+void ui_scope_set_trigger(ui_scope_trigger_t option);
+void ui_scope_set_trigger_level(int32_t mv);
+void ui_scope_set_h_pos(int32_t pos);
+ui_scope_state_t ui_scope_state(void);
+uint16_t ui_scope_record(uint8_t ch, uint16_t offset, uint8_t *out, uint16_t max);
 void ui_inject_keys(uint32_t events);
 void ui_gen_set_output(uint8_t run);
 void ui_gen_set_frequency(uint32_t hz);
