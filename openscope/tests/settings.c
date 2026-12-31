@@ -293,6 +293,8 @@ static void test_journal(void) {
     next.scope_measure_param = 12;
     next.scope_measure_mask[0] = 0x154f;
     next.scope_measure_mask[1] = 0x0ab2;
+    next.scope_grid = SETTINGS_SCOPE_GRID_COUNT - 1;
+    next.scope_math_selected = SETTINGS_SCOPE_ANALYSIS_ROWS - 1;
 
     for (unsigned rotate = 0; rotate < 2; ++rotate) {
         if (rotate) {

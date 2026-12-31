@@ -2,8 +2,8 @@
 #include <stdint.h>
 
 enum {
-    SCOPE_X_DIVS = 12,
-    SCOPE_SLOW_ROLL_MAX_POINTS = 300,
+    SCOPE_X_DIVS = 10,
+    SCOPE_SLOW_ROLL_MAX_POINTS = 25 * SCOPE_X_DIVS, // whole milliseconds at every ROLL timebase
     SCOPE_TIMEBASE_DEFAULT = 4,
     SCOPE_TIMEBASE_COUNT = 26,
 #if HW_TARGET_HW40

@@ -125,10 +125,25 @@ static void scope_shot(const char *name) {
 }
 
 static void shot(const char *name) {
-    dmm_readout_t readout;
-    dmm_make_readout(&readout);
-    draw_dmm(&readout);
+    dmm_make_readout(&dmm_readouts[dmm_painted_slot]);
+    draw_dmm();
     save(name);
+}
+
+// The drawing's colour bands follow the reading.
+static void shoot_resistors(void) {
+    enter(DMM_MODE_RES);
+    feed(3, "0004", 8, 0, 0x20, 0);
+    shot("dmm-30-resistor-0r4");
+    enter(DMM_MODE_RES);
+    feed(3, "2200", 8, 0, 0x20, 0);
+    shot("dmm-31-resistor-220r");
+    enter(DMM_MODE_RES);
+    feed(3, "4702", 2, 0x40, 0x20, 0);
+    shot("dmm-32-resistor-4k7");
+    enter(DMM_MODE_RES);
+    feed(3, "6800", 8, 0x40, 0x20, 0);
+    shot("dmm-33-resistor-680k");
 }
 
 // The two warning levels of the status-bar battery, on battery power.
@@ -239,6 +254,8 @@ int main(void) {
     feed(3, "1201", 2, 0x40, 0x20, 0); feed(3, "1210", 2, 0x40, 0x20, 0); feed(3, "1204", 2, 0x40, 0x20, 0);
     shot("dmm-12-resistance");
 
+    shoot_resistors();
+
     enter(DMM_MODE_RES);
     feed(3, "00L0", 4, 0, 0x24, 0);
     shot("dmm-13-resistance-open");
@@ -345,6 +362,17 @@ int main(void) {
     scope_shot("scope-row-trigger");
     ui.scope_trigger_menu = 0;
     shoot_scope_row_scenes();
+
+    for (uint8_t i = 0; i < SCOPE_GRID_COUNT; ++i) {
+        static const char *const names[SCOPE_GRID_COUNT] = {"scope-grid-blue", "scope-grid-amber", "scope-grid-black"};
+        ui_settings.scope_grid = i;
+        scope_shot(names[i]);
+    }
+    ui_settings.scope_grid = SCOPE_GRID_AMBER;
+    ui_math_menu_visible = 1; scope_math_selected = SETTINGS_SCOPE_ANALYSIS_ROWS - 1u;
+    scope_shot("scope-background-menu");
+    ui_math_menu_visible = 0;
+    ui_settings.scope_grid = SCOPE_GRID_BLUE;
 
     // Analytical / Math menu, FFT view, Bode menu and plot.
     ui_math_menu_visible = 1; scope_math_selected = 0; scope_fft_src = 1;

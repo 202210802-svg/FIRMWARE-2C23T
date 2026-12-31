@@ -19,8 +19,10 @@
 #include "gfx.h"
 #include "ui_icons.h"
 #include "ui_palette.h"
+#include "ui_skin.h"
 #include "ui_text.h"
 #include "ui_status.h"
+#include "scope_plot.h"
 #include "scope_strip.h"
 #include "scope_metrics.h"
 #include "arb_csv.h"
@@ -33,17 +35,18 @@
 #define GEN_MIN_FREQ_HZ 1u
 #define GEN_MAX_FREQ_HZ 2000000u
 #define GEN_DEFAULT_PARAM 1u
-#define UI_PARAM_ROW_X 7u
-#define UI_PARAM_CHIP_W 72u
-#define UI_PARAM_CHIP_GAP 6u
-#define GEN_PARAM_ROW_X UI_PARAM_ROW_X
-#define GEN_PARAM_CHIP_GAP UI_PARAM_CHIP_GAP
-#define GEN_WAVE_CHIP_W 72u
-#define GEN_FREQ_CHIP_W 96u
-#define GEN_DUTY_CHIP_W 58u
-#define GEN_AMP_CHIP_W 62u
-#define GEN_OUTPUT_X (GEN_PARAM_ROW_X + GEN_WAVE_CHIP_W + GEN_FREQ_CHIP_W + GEN_DUTY_CHIP_W + 3u * GEN_PARAM_CHIP_GAP)
-#define GEN_OUTPUT_W GEN_AMP_CHIP_W
+// Keys below the picture: edge to edge on the scope, inside the body elsewhere.
+#define UI_KEY_Y 205u
+#define UI_KEY_H 32u
+#define UI_PARAM_ROW_X 1u
+#define UI_PARAM_CHIP_W 78u
+#define UI_PARAM_CHIP_GAP 2u
+#define GEN_PARAM_ROW_X 6u
+#define GEN_PARAM_CHIP_GAP 4u
+#define GEN_WAVE_CHIP_W 74u
+#define GEN_FREQ_CHIP_W 98u
+#define GEN_DUTY_CHIP_W 60u
+#define GEN_AMP_CHIP_W 64u
 #define GEN_FREQ_EDIT_DIGITS 7u
 #define GEN_FREQ_UNIT_COUNT 3u
 #define GEN_DUTY_EDIT_DIGITS 3u
@@ -59,7 +62,6 @@
 #define SCOPE_ZERO_STEP 3
 #define SCOPE_H_POS_LIMIT 120
 #define SCOPE_V_POS_LIMIT 120
-#define SCOPE_Y_DIVS 8u
 #define SCOPE_AUTO_TIMEBASE_MAX 16u
 #define SCOPE_AUTO_VDIV_START 1u
 #define SCOPE_AUTO_STABLE_FRAMES 2u
@@ -111,6 +113,7 @@ typedef enum {
     MENU_ITEM_MATH_MODE,
     MENU_ITEM_MATH_OP,
     MENU_ITEM_HIDE_TRACES,
+    MENU_ITEM_BACKGROUND,
 #if LEGACY_RING_TRIGGER
     MENU_ITEM_ACQUISITION,
 #endif
@@ -128,11 +131,13 @@ static const uint8_t math_menu_order[] = {
     MENU_ITEM_MATH_MODE,
     MENU_ITEM_MATH_OP,
     MENU_ITEM_HIDE_TRACES,
+    MENU_ITEM_BACKGROUND,
 #if LEGACY_RING_TRIGGER
     MENU_ITEM_ACQUISITION,
 #endif
 };
 
+_Static_assert((int)SCOPE_GRID_COUNT == (int)SETTINGS_SCOPE_GRID_COUNT, "every background can be stored");
 _Static_assert(sizeof(math_menu_order) / sizeof(math_menu_order[0]) == SETTINGS_SCOPE_ANALYSIS_ROWS,
                "Analysis menu and persisted row limit must agree");
 
@@ -237,8 +242,6 @@ enum {
     SCOPE_FREQ_AVG_START = 3,
     SCOPE_FREQ_AVG_COUNT = 4,
 };
-
-typedef struct { uint8_t top, bottom; } scope_column_t;
 
 typedef struct {
     uint8_t valid;
@@ -456,9 +459,10 @@ static uint8_t scope_math_op = 0; // 0 = A+B, 1 = A-B, 2 = B-A
 static uint8_t scope_fft_src = 0; // 0 = OFF, 1 = CH1, 2 = CH2, 3 = XY MODE, 4 = BODE
 static uint8_t scope_fft_window = 0;  // 0 = HANN, 1 = HAMMING, 2 = BLACKMAN, 3 = RECTANGLE
 static uint8_t scope_fft_display = 0; // 0 = NORMAL, 1 = AVERAGING, 2 = MAX HOLD
-// PLOT_Y and PLOT_H are the plot without a measurement strip; drawing code asks
-// scope_plot_y() and scope_plot_h() for the part the strip leaves.
-enum { PLOT_X = 8, PLOT_Y = 28, PLOT_W = 304, PLOT_H = 190, STRIP_Y = PLOT_Y - 4 };
+// The plot runs from edge to edge between the header and the keys. PLOT_H is its
+// height without a measurement strip; drawing code asks scope_plot_h() for the
+// part the strip below it leaves.
+enum { PLOT_X = 0, PLOT_Y = 24, PLOT_W = LCD_WIDTH, PLOT_H = 176 };
 // The FFT view: dB labels left of the spectrum, the peak above, hertz below.
 enum {
     FFT_LEFT = 32,
@@ -593,8 +597,6 @@ enum {
     H_BODY = 174,
     Y_SOFT = 201,
     H_SOFT = 39,
-    SCOPE_SOFTKEY_TOP = Y_SOFT - 4,
-    SCOPE_PILL_H = 17,
     CHROME_IDLE_MS = 2200,
     SOFTKEY_FLASH_MS = 1400,
     SCOPE_CHANNEL_MENU_MS = 5000,
@@ -603,7 +605,6 @@ enum {
     BATTERY_MEASURE_MS = 10000,
     // The status-bar battery turns amber, then red with an alert icon.
     BATTERY_WARN_PCT = 20,
-    STATUS_BATTERY_X = 279,
     BATTERY_LOW_PCT = 10,
     SCOPE_FRAME_MS = 40,
     SCOPE_STUB_FRAME_MS = 90,
@@ -777,9 +778,7 @@ enum {
     SCOPE_TRIGGER_RAW_MIN = 12,
     SCOPE_TRIGGER_RAW_MAX = 243,
 };
-static const char *const scope_display_labels[] = {"Y-T", "ROLL", "X-Y"};
 static const char *const scope_display_short[] = {"YT", "ROLL", "XY"};
-static const char *const scope_cursor_labels[] = {"CUR OFF", "T CUR", "Y CUR", "B CUR"};
 static const char *const scope_cursor_short[] = {"OFF", "T", "Y", "B"};
 static const char *const scope_trigger_short[] = {"AUTO", "NORM", "SNGL", "FREE"};
 static const char *const scope_param_labels[] = {
@@ -908,16 +907,7 @@ static void bode_sweep_service(void);
 static uint16_t bode_extract_channel(uint8_t target_ch, float *dst);
 static void scope_fft_src_apply_from(uint8_t old_src, uint8_t new_src);
 static void ui_draw_bode(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh);
-
-static uint16_t mode_accent(void) {
-    if (ui.mode == UI_MODE_SCOPE) {
-        return C_SCOPE;
-    }
-    if (ui.mode == UI_MODE_GEN) {
-        return C_GEN;
-    }
-    return C_DMM;
-}
+static scope_column_t scope_column(uint8_t a, uint8_t b);
 
 static uint32_t gen_freq_unit_multiplier(uint8_t unit) {
     if (unit == 2u) {
@@ -1418,24 +1408,6 @@ static void scope_sanitize_state(void) {
     }
 }
 
-static const char *scope_display_label(void) {
-    return scope_display_labels[scope_safe_display()];
-}
-
-static const char *scope_cursor_label(void) {
-    uint8_t mode = scope_safe_cursor();
-
-    if (scope_fft_src == 4u && mode == SCOPE_CURSOR_BODE) {
-        if (bode_cursor_sub == 0u) return "F CUR";
-        if (bode_cursor_sub == 1u) return "DB CUR";
-        return "PH CUR";
-    }
-    if ((scope_fft_src == 1u || scope_fft_src == 2u) && mode == SCOPE_CURSOR_TIME) {
-        return "F CUR";
-    }
-    return scope_cursor_labels[mode];
-}
-
 static const char *scope_cursor_chip_label(void) {
     uint8_t mode = scope_safe_cursor();
 
@@ -1504,9 +1476,7 @@ static const char *scope_vdiv_chip_label_for_channel(uint8_t idx) {
     return scope_probe_x10[idx] ? scope_vdivs_x10_short[vdiv] : scope_vdivs_short[vdiv];
 }
 
-static void draw_scope_scale_status(uint16_t y, uint16_t bg);
 static void draw_scope_status_scale(void);
-static int16_t ui_draw_keycap(int16_t x, int16_t y, const char *icon, const char *word, uint16_t under);
 
 static const char *scope_channel_enable_label(void) {
     return scope_ch_enabled[ui.active_ch == 2u ? 1u : 0u] ? "ON" : "OFF";
@@ -1652,22 +1622,17 @@ static void math_menu_step_selected(int8_t dir) {
 // ---------------------------------------------------------------------------
 
 static void scope_pretty_value(const char *in, char *out, uint8_t size);
-static uint16_t scope_tint(uint16_t color, uint16_t under);
-static uint16_t scope_pill_width(const char *label, const char *value);
-static void scope_draw_pill(int16_t x, uint16_t y, uint16_t w, const char *label, const char *value,
-                            uint16_t fill, uint16_t label_fg, uint16_t value_fg, uint16_t under);
-
-// A label on the plot: small smooth type, units spaced and cased.
+// A label on the plot: small smooth type, units spaced and cased, no background.
 static void scope_plot_label(int16_t x, int16_t y, const char *text, uint16_t color) {
     char pretty[20];
     scope_pretty_value(text, pretty, sizeof(pretty));
-    gfx_text(x, (int16_t)(y - 2), &font_small, pretty, color, D_PLOT);
+    gfx_text_shadow(x, (int16_t)(y - 2), &font_small, pretty, color);
 }
 
 static void scope_plot_label_right(int16_t right, int16_t y, const char *text, uint16_t color) {
     char pretty[20];
     scope_pretty_value(text, pretty, sizeof(pretty));
-    gfx_text_right(right, (int16_t)(y - 2), &font_small, pretty, color, D_PLOT);
+    gfx_text_shadow((int16_t)(right - (int16_t)gfx_text_width(&font_small, pretty)), (int16_t)(y - 2), &font_small, pretty, color);
 }
 
 static void ui_draw_editor_digits(int16_t x, uint16_t y, const char *digits, uint8_t count,
@@ -1682,35 +1647,29 @@ enum {
     UI_LIST_HEAD_H = 32,
 };
 
-static void ui_dim_behind_overlay(void);
+static void ui_draw_dialog_card(int16_t x, int16_t y, uint16_t w, uint16_t h, const char *icon, uint16_t accent, const char *title);
 
-static uint16_t ui_list_begin(const char *title, const char *icon, uint16_t accent, uint16_t tint, uint8_t rows) {
-    uint16_t h = (uint16_t)(UI_LIST_HEAD_H + rows * UI_LIST_ROW_H + 8u);
+static uint16_t ui_list_begin(const char *title, const char *icon, uint16_t accent, uint8_t rows) {
+    uint16_t h = (uint16_t)(UI_LIST_HEAD_H + rows * UI_LIST_ROW_H + 6u);
     uint16_t y = (uint16_t)((LCD_HEIGHT - h) / 2u + 4u);
-    ui_dim_behind_overlay();
-    gfx_round_rect(UI_LIST_X - 4u, (uint16_t)(y - 4u), UI_LIST_W + 8u, (uint16_t)(h + 8u), 18, D_BG, D_BG);
-    gfx_round_rect(UI_LIST_X, y, UI_LIST_W, h, 14, accent, D_BG);
-    gfx_round_rect(UI_LIST_X + 2u, (uint16_t)(y + 2u), UI_LIST_W - 4u, (uint16_t)(h - 4u), 12, D_CARD, accent);
-    gfx_round_rect(UI_LIST_X + 10u, (uint16_t)(y + 8u), 20, 20, 6, tint, D_CARD);
-    gfx_text((int16_t)(UI_LIST_X + 14u), (int16_t)(y + 12u), &font_icons, icon, accent, tint);
-    gfx_text(UI_LIST_X + 38, (int16_t)(y + 9u), &font_medium, title, D_TEXT, D_CARD);
+    ui_draw_dialog_card(UI_LIST_X, (int16_t)y, UI_LIST_W, h, icon, accent, title);
     return (uint16_t)(y + UI_LIST_HEAD_H);
 }
 
 // One row; returns the row's fill so a caller can draw a custom value.
 static uint16_t ui_list_row(uint16_t y, const char *label, const char *value,
                             uint8_t selected, uint8_t enabled, uint16_t accent) {
-    uint16_t fill = selected ? gfx_blend(accent, D_CARD, 4) : D_CARD;
-    uint16_t label_fg = !enabled ? D_DISABLED : (selected ? D_TEXT : D_MUTED);
-    uint16_t value_fg = !enabled ? D_DISABLED : (selected ? accent : D_SUB);
+    uint16_t label_fg = !enabled ? D_DISABLED : (selected ? D_TEXT : S_LABEL);
+    uint16_t value_fg = !enabled ? D_DISABLED : D_TEXT;
     if (selected) {
-        gfx_round_rect(UI_LIST_X + 8u, y, UI_LIST_W - 16u, UI_LIST_ROW_H - 2u, 6, fill, D_CARD);
+        gfx_fade(UI_LIST_X + 7, (int16_t)y, UI_LIST_W - 14, UI_LIST_ROW_H - 1, accent, 76, 60);
+        lcd_rect(UI_LIST_X + 6u, y, 2, UI_LIST_ROW_H - 1u, accent);
     }
-    gfx_text(UI_LIST_X + 16, (int16_t)(y + 1u), &font_medium, label, label_fg, fill);
+    gfx_text(UI_LIST_X + 14, (int16_t)(y + 1u), &font_medium, label, label_fg, S_SHELF_LO);
     if (value) {
-        gfx_text_right(UI_LIST_X + UI_LIST_W - 16, (int16_t)(y + 1u), &font_medium, value, value_fg, fill);
+        gfx_text_right(UI_LIST_X + UI_LIST_W - 14, (int16_t)(y + 1u), &font_medium, value, value_fg, S_SHELF_LO);
     }
-    return fill;
+    return S_SHELF_LO;
 }
 
 // A four-digit number and unit, right-aligned in a row, editable digit by
@@ -1720,8 +1679,9 @@ static void ui_list_digits(uint16_t y, uint32_t value, uint8_t editing, uint8_t 
     char digits[5];
     uint16_t adv = gfx_text_width(&font_medium, "0");
     uint16_t unit_w = unit ? (uint16_t)(gfx_text_width(&font_medium, unit) + 4u) : 0u;
-    int16_t x = (int16_t)(UI_LIST_X + UI_LIST_W - 16 - (int16_t)(adv * 4u + unit_w));
-    uint16_t fg = !enabled ? D_DISABLED : (selected ? accent : D_SUB);
+    int16_t x = (int16_t)(UI_LIST_X + UI_LIST_W - 14 - (int16_t)(adv * 4u + unit_w));
+    uint16_t fg = !enabled ? D_DISABLED : D_TEXT;
+    (void)selected;
 
     digits[0] = (char)('0' + ((value / 1000u) % 10u));
     digits[1] = (char)('0' + ((value / 100u) % 10u));
@@ -1748,6 +1708,7 @@ static void ui_draw_math_menu(void) {
     static const char *const fft_window_text[] = {"Hann", "Hamming", "Blackman", "Rectangle"};
     static const char *const fft_display_text[] = {"Normal", "Averaging", "Max hold"};
     static const char *const hide_traces_text[] = {"None", "CH1", "CH2", "All"};
+    static const char *const background_text[SCOPE_GRID_COUNT] = {"Blue", "Amber", "Black"};
     const uint8_t *menu;
     uint8_t rows;
     uint8_t fft_on = (uint8_t)(scope_fft_src == 1u || scope_fft_src == 2u);
@@ -1764,8 +1725,7 @@ static void ui_draw_math_menu(void) {
         rows = sizeof(math_menu_order) / sizeof(math_menu_order[0]);
     }
 
-    y = ui_list_begin(scope_fft_src == 4u ? "Bode plot" : "Analytical / Math", ICON_SCOPE_SM, D_SCOPE,
-                      gfx_blend(D_SCOPE, D_CARD, 4), rows);
+    y = ui_list_begin(scope_fft_src == 4u ? "Bode plot" : "Analytical / Math", ICON_SCOPE_SM, D_SCOPE, rows);
     for (uint8_t row = 0; row < rows; ++row, y = (uint16_t)(y + UI_LIST_ROW_H)) {
         uint8_t sel = scope_math_selected == row;
         uint8_t editing = (uint8_t)(ui_edit_digit_active && sel);
@@ -1788,6 +1748,9 @@ static void ui_draw_math_menu(void) {
             break;
         case MENU_ITEM_HIDE_TRACES:
             ui_list_row(y, "Hide traces", hide_traces_text[scope_hide_traces], sel, !fft_on, D_SCOPE);
+            break;
+        case MENU_ITEM_BACKGROUND:
+            ui_list_row(y, "Background", background_text[ui_settings.scope_grid], sel, 1, D_SCOPE);
             break;
 #if LEGACY_RING_TRIGGER
         case MENU_ITEM_ACQUISITION:
@@ -1919,7 +1882,8 @@ static void fft_draw_axes(uint16_t gx, uint16_t x0, uint16_t top, uint16_t h, ui
     for (uint8_t d = 0; d <= DB_DIVS; ++d) {
         uint16_t y = (uint16_t)(top + h * d / DB_DIVS);
         for (uint16_t x = x0; x < x0 + FFT_COLUMNS; x = (uint16_t)(x + (d == DB_DIVS ? 1u : 4u)))
-            lcd_pixel((int16_t)x, (int16_t)y, d == DB_DIVS ? D_PLOT_AXIS : D_PLOT_DOT);
+            lcd_pixel((int16_t)x, (int16_t)y, d == DB_DIVS ? scope_grid_axis_color(ui_settings.scope_grid)
+                                                           : scope_grid_line_color(ui_settings.scope_grid));
         text[0] = '-';
         scope_format_u32(text + (d ? 1 : 0), d * (FFT_SPAN_DB / DB_DIVS));
         scope_plot_label_right((int16_t)(x0 - 5u), (int16_t)(y - 4u), text, D_MUTED);
@@ -1930,68 +1894,66 @@ static void fft_draw_axes(uint16_t gx, uint16_t x0, uint16_t top, uint16_t h, ui
         uint16_t x = fft_x_for_hz(x0, hz, f_max);
         uint16_t w;
         int16_t tx;
-        for (uint16_t y = top; hz && y < bottom; y = (uint16_t)(y + 4u)) lcd_pixel((int16_t)x, (int16_t)y, D_PLOT_DOT);
+        for (uint16_t y = top; hz && y < bottom; y = (uint16_t)(y + 4u)) lcd_pixel((int16_t)x, (int16_t)y, scope_grid_line_color(ui_settings.scope_grid));
         scope_format_u32(text, hz / unit);
         if (hz + step > f_max) ui_text_append(text, unit == 1u ? " Hz" : unit == 1000u ? " kHz" : " MHz", sizeof(text));
         w = gfx_text_width(&font_small, text);
         tx = (int16_t)(x - w / 2u);
         if (tx + (int)w > (int)(x0 + FFT_COLUMNS)) tx = (int16_t)(x0 + FFT_COLUMNS - w);
-        gfx_text(tx, (int16_t)(bottom + 1u), &font_small, text, D_MUTED, D_PLOT);
+        gfx_text_shadow(tx, (int16_t)(bottom + 1u), &font_small, text, D_MUTED);
     }
 }
 
 static void fft_draw_cursors(uint16_t x0, uint16_t top, uint16_t h) {
     if (ui.scope_cursor_mode != SCOPE_CURSOR_TIME) return;
-    for (uint8_t i = 0; i < 2u; ++i) {
-        uint16_t x = (uint16_t)(x0 + (uint32_t)scope_cursor_x[i] * (FFT_COLUMNS - 1u) / 255u);
-        uint16_t color = i == ui.scope_cursor_sel ? C_TEXT : C_MUTED;
-        lcd_rect(x, top, 1, h, color);
-        lcd_text((uint16_t)(x + 14u > x0 + FFT_COLUMNS ? x - 14u : x + 3u), (uint16_t)(top + 2u), i ? "F2" : "F1",
-                 color, D_PLOT, 1);
+    for (unsigned i = 0; i < 2u; ++i) {
+        unsigned x = x0 + (unsigned)scope_cursor_x[i] * (FFT_COLUMNS - 1u) / 255u;
+        uint16_t color = i == ui.scope_cursor_sel ? D_TEXT : D_MUTED;
+        lcd_rect((uint16_t)x, top, 1, h, color);
+        gfx_text_shadow((int16_t)(x + 16u > x0 + (unsigned)FFT_COLUMNS ? x - 16u : x + 3u), (int16_t)top, &font_small, i ? "F2" : "F1", color);
     }
 }
 
 // The spectrum in dB below its strongest line: 0 dB is the peak.
 static void ui_draw_fft_view(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
     uint16_t color = fft_result.src == 2u ? C_CH2 : C_CH1;
-    uint16_t fill = scope_tint(color, D_PLOT);
     uint16_t x0 = (uint16_t)(gx + FFT_LEFT), top = (uint16_t)(gy + FFT_HEAD);
-    uint16_t foot = (uint16_t)(gy + gh);
-    uint16_t bottom, h, prev;
+    uint16_t bottom = (uint16_t)(gy + gh - FFT_FOOT), h = (uint16_t)(bottom - top);
+    scope_column_t columns[FFT_COLUMNS];
+    uint8_t prev = (uint8_t)bottom;
+    float held = 0.0f;
 
-    gfx_round_rect(gx, gy, gw, gh, 10, D_PLOT, D_BG);
-    if (lcd_collecting()) return; // the card already marks the whole view
-    // Keep the frequency axis above an open key row.
-    if (softkeys_visible() && foot > SCOPE_SOFTKEY_TOP) foot = SCOPE_SOFTKEY_TOP;
-    bottom = (uint16_t)(foot - FFT_FOOT);
-    h = (uint16_t)(bottom - top);
+    scope_grid_draw(ui_settings.scope_grid, gy, gh, 0);
+    if (lcd_collecting()) return; // the background already marks the whole view
     fft_draw_axes(gx, x0, top, h, (uint32_t)(500000000.0f / scope_sample_interval_ns() + 0.5f));
 
-    prev = bottom;
-    for (uint16_t i = 0; fft_result.amplitude > 0.0f && i < FFT_COLUMNS; ++i) {
-        float ratio = fft_history[i] / fft_result.amplitude;
+    for (unsigned i = 0; i < FFT_COLUMNS; ++i) {
+        // With fewer bins than columns a bin is as wide as its share of the axis.
+        if (fft_history[i] > 0.0f || fft_result.size / 2u >= FFT_COLUMNS) held = fft_history[i];
+        float ratio = fft_result.amplitude > 0.0f ? held / fft_result.amplitude : 0.0f;
         float below_db = ratio > 0.0f ? -8.6858896f * fast_ln(ratio) : (float)FFT_SPAN_DB;
-        uint16_t x = (uint16_t)(x0 + i), y;
+        uint8_t y;
         if (below_db < 0.0f) below_db = 0.0f;
         if (below_db > (float)FFT_SPAN_DB) below_db = (float)FFT_SPAN_DB;
-        y = (uint16_t)(top + (uint16_t)(below_db * h / FFT_SPAN_DB + 0.5f));
-        if (y < bottom) lcd_rect(x, y, 1, (uint16_t)(bottom - y), fill);
-        if (i && (y < bottom || prev < bottom)) {
-            uint16_t a = y < prev ? y : prev, b = y < prev ? prev : y;
-            lcd_rect(x, a, 1, (uint16_t)(b - a + 1u), color);
-        }
+        y = (uint8_t)(top + (uint16_t)(below_db * h / FFT_SPAN_DB + 0.5f));
+        if (!i) prev = y;
+        columns[i].top = y < prev ? y : prev;
+        columns[i].bottom = y < prev ? prev : y;
         prev = y;
     }
+    scope_trace_fill(columns, FFT_COLUMNS, (int16_t)x0, (scope_column_t){(uint8_t)top, (uint8_t)bottom}, color);
+    // Columns resting on the axis are the absence of a signal, not a line.
+    scope_trace_draw(columns, FFT_COLUMNS, (int16_t)x0, (int16_t)top, (int16_t)(bottom - 1u), color);
     fft_draw_cursors(x0, top, h);
 
     if (fft_result.amplitude > 0.0f) {
         char raw[12], pretty[20];
-        uint16_t w;
+        int16_t x;
         scope_format_frequency_reading(raw, fft_result.peak_label_hz);
         scope_pretty_value(raw, pretty, sizeof(pretty));
-        w = scope_pill_width("Peak", pretty);
-        scope_draw_pill((int16_t)(gx + gw - FFT_RIGHT - w), (uint16_t)(gy + 3u), w, "Peak", pretty,
-                        scope_tint(D_AMBER, D_PLOT), D_AMBER, D_TEXT, D_PLOT);
+        x = (int16_t)(gx + gw - FFT_RIGHT - gfx_text_width(&font_medium, pretty));
+        gfx_text_shadow(x, (int16_t)(gy + 2u), &font_medium, pretty, D_TEXT);
+        gfx_text_shadow((int16_t)(x - 5 - (int16_t)gfx_text_width(&font_small, "Peak")), (int16_t)(gy + 4u), &font_small, "Peak", D_AMBER);
     }
 }
 
@@ -2389,9 +2351,9 @@ static void ui_draw_bode(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
     uint16_t mag_h;
     uint16_t phase_y;
     uint16_t phase_h;
-    uint16_t axis_color = D_PLOT_AXIS;
-    uint16_t mag_color = D_ACCENT;
-    uint16_t phase_color = D_AMBER;
+    uint16_t axis_color = scope_grid_axis_color(ui_settings.scope_grid);
+    uint16_t mag_color = S_BLUE;
+    uint16_t phase_color = S_TRIGGER;
     uint8_t completed;
     uint8_t steps = bode_clamp_steps(bode_steps);
     char label[16];
@@ -2435,15 +2397,28 @@ static void ui_draw_bode(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
     scope_format_frequency_reading(label, bode_stop_hz);
     scope_plot_label_right((int16_t)(gx + gw - 6u), (int16_t)(gy + mag_h - 12u), label, D_SUB);
 
-    for (i = 1; i < completed; ++i) {
-        uint16_t x0 = (uint16_t)(gx + ((uint32_t)(i - 1u) * gw) / (uint32_t)(steps - 1u));
-        uint16_t x1 = (uint16_t)(gx + ((uint32_t)i * gw) / (uint32_t)(steps - 1u));
-        int16_t y0 = bode_map_y(gy, mag_h, bode_gain_db[i - 1u], -60.0f, 20.0f);
-        int16_t y1 = bode_map_y(gy, mag_h, bode_gain_db[i], -60.0f, 20.0f);
-        int16_t p0 = bode_map_y(phase_y, phase_h, bode_phase_deg[i - 1u], -180.0f, 180.0f);
-        int16_t p1 = bode_map_y(phase_y, phase_h, bode_phase_deg[i], -180.0f, 180.0f);
-        lcd_line(x0, (uint16_t)y0, x1, (uint16_t)y1, mag_color);
-        lcd_line(x0, (uint16_t)p0, x1, (uint16_t)p1, phase_color);
+    if (completed > 1u && !lcd_collecting()) {
+        // One column per pixel, straight between the measured frequencies.
+        scope_column_t gain[LCD_WIDTH], phase[LCD_WIDTH];
+        uint16_t count = (uint16_t)((uint32_t)(completed - 1u) * gw / (uint32_t)(steps - 1u));
+        uint8_t g_prev = (uint8_t)bode_map_y(gy, mag_h, bode_gain_db[0], -60.0f, 20.0f);
+        uint8_t p_prev = (uint8_t)bode_map_y(phase_y, phase_h, bode_phase_deg[0], -180.0f, 180.0f);
+        for (uint16_t x = 0; x < count; ++x) {
+            float at = (float)(x + 1u) * (float)(steps - 1u) / (float)gw, part;
+            i = (uint8_t)at;
+            if (i > completed - 2u) i = (uint8_t)(completed - 2u);
+            part = at - (float)i;
+            uint8_t g = (uint8_t)bode_map_y(gy, mag_h, bode_gain_db[i] + (bode_gain_db[i + 1u] - bode_gain_db[i]) * part, -60.0f, 20.0f);
+            uint8_t q = (uint8_t)bode_map_y(phase_y, phase_h, bode_phase_deg[i] + (bode_phase_deg[i + 1u] - bode_phase_deg[i]) * part, -180.0f, 180.0f);
+            gain[x] = scope_column(g_prev, g);
+            phase[x] = scope_column(p_prev, q);
+            g_prev = g;
+            p_prev = q;
+        }
+        scope_trace_fill(gain, count, (int16_t)gx, (scope_column_t){(uint8_t)gy, (uint8_t)(gy + mag_h)}, mag_color);
+        scope_trace_fill(phase, count, (int16_t)gx, (scope_column_t){(uint8_t)phase_y, (uint8_t)(phase_y + phase_h)}, phase_color);
+        scope_trace_draw(gain, count, (int16_t)gx, (int16_t)gy, (int16_t)(gy + mag_h), mag_color);
+        scope_trace_draw(phase, count, (int16_t)gx, (int16_t)phase_y, (int16_t)(phase_y + phase_h - 1u), phase_color);
     }
 
     if (bode_is_sweeping) {
@@ -2455,22 +2430,14 @@ static void ui_draw_bode(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
         ui_text_append(progress, " / ", sizeof(progress));
         scope_format_u32(total, (uint32_t)steps);
         ui_text_append(progress, total, sizeof(progress));
-        gfx_text((int16_t)(gx + 36u), (int16_t)(gy + gh - 14u), &font_small, progress, D_AMBER, D_PLOT);
+        gfx_text((int16_t)(gx + 36u), (int16_t)(gy + gh - 14u), &font_small, progress, D_AMBER, D_BG);
         scope_format_frequency_reading(label, bode_step_freq_hz);
         scope_plot_label_right((int16_t)(gx + gw - 6u), (int16_t)(gy + gh - 12u), label, D_AMBER);
     } else if (completed > 0u) {
-        gfx_text((int16_t)(gx + 36u), (int16_t)(gy + gh - 14u), &font_small, "Sweep done", D_GREEN, D_PLOT); // right of "-180"
+        gfx_text((int16_t)(gx + 36u), (int16_t)(gy + gh - 14u), &font_small, "Sweep done", D_GREEN, D_BG); // right of "-180"
     }
 }
 
-static void draw_softkey(uint8_t slot, const char *label, uint16_t accent) {
-    uint16_t x = (uint16_t)(slot * 80u);
-    lcd_rect(x, Y_SOFT, 79, H_SOFT, C_TOP);
-    lcd_rect(x, Y_SOFT, 79, 2, accent);
-    lcd_text_center(x, (uint16_t)(Y_SOFT + 16), 79, label, C_TEXT, C_TOP, 1);
-}
-
-static void draw_dmm_softkeys(void);
 
 static const char *scope_measure_pretty_label(uint8_t measure);
 
@@ -2535,7 +2502,7 @@ static const char *scope_param_value(uint8_t param) {
 // Values as the chips show them: units spaced and cased ("20 mV", "1 µs"),
 // words in sentence case ("Auto", "Normal"), short codes kept (CH1, DC, X10).
 static void ui_chip_value(const char *in, char out[16]) {
-    uint8_t digits = 0;
+    uint8_t digits = ui_text_equal(in, scope_measure_pretty_label(SCOPE_MEASURE_AC_RMS)); // an abbreviation
     uint8_t len = 0;
     for (const char *p = in; *p; ++p, ++len) {
         if (*p >= '0' && *p <= '9') {
@@ -2556,32 +2523,33 @@ static void ui_chip_value(const char *in, char out[16]) {
     }
 }
 
-// Card behind a chip; returns its fill so the text can blend into it.
+// A key of a settings row; returns its face so the text can blend into it.
 static uint16_t ui_chip_frame(uint16_t x, uint16_t y, uint16_t w, uint16_t accent, uint8_t active) {
-    uint16_t bg = active ? gfx_blend(accent, D_BG, 3) : D_CARD;
-    if (active) {
-        gfx_round_rect(x, y, w, 32, 10, accent, D_BG);
-        gfx_round_rect((uint16_t)(x + 2u), (uint16_t)(y + 2u), (uint16_t)(w - 4u), 28, 8, bg, accent);
-    } else {
-        gfx_round_rect(x, y, w, 32, 10, bg, D_BG);
-    }
-    return bg;
+    skin_key((int16_t)x, (int16_t)y, w, UI_KEY_H, accent, active ? SKIN_KEY_GLOW : SKIN_KEY_DARK);
+    return S_KEY_LO;
 }
 
 static void ui_draw_chip(uint16_t x, uint16_t y, uint16_t w, const char *label, const char *value,
                          uint16_t accent, uint8_t active, uint8_t enabled) {
     char shown[16];
     uint16_t bg = ui_chip_frame(x, y, w, accent, active);
-    uint16_t label_fg = !enabled ? D_DISABLED : (active ? accent : D_MUTED);
-    uint16_t value_fg = !enabled ? D_DISABLED : (active ? D_TEXT : D_SUB);
+    uint16_t label_fg = !enabled ? D_DISABLED : (active ? accent : S_LABEL);
+    uint16_t value_fg = !enabled ? D_DISABLED : D_TEXT;
     const lcd_font_t *font = &font_medium;
 
     ui_chip_value(enabled ? value : "--", shown);
-    gfx_text((int16_t)(x + 8u), (int16_t)(y + 3u), &font_small, label, label_fg, bg);
-    if (gfx_text_width(font, shown) > (uint16_t)(w - 10u)) {
+    gfx_text((int16_t)(x + 7u), (int16_t)(y + 3u), &font_small, label, label_fg, bg);
+    if (gfx_text_width(font, shown) > (uint16_t)(w - 8u)) {
         font = &font_small;
     }
     gfx_text_center((int16_t)x, (int16_t)(y + (font == &font_medium ? 14u : 17u)), w, font, shown, value_fg, bg);
+}
+
+// The body under the picture, where the keys sit.
+static void ui_draw_key_deck(void) {
+    enum { TOP = PLOT_Y + PLOT_H };
+    gfx_card(0, TOP, LCD_WIDTH, LCD_HEIGHT - TOP, 0, S_BODY_HI, S_BODY_LO);
+    gfx_fade(0, TOP, LCD_WIDTH, 1, S_GROOVE, 200, 200);
 }
 
 static uint16_t scope_menu_accent(void) {
@@ -2820,11 +2788,10 @@ static uint16_t scope_capture_window_start(void) {
 
 static uint16_t scope_trigger_screen_sample_pos(void) {
     uint16_t visible_samples = scope_visible_sample_count();
-    int32_t pos = (int32_t)(visible_samples / 2u) + scope_h_pos_sample_offset();
+    // A share of the whole width: an odd count has no sample in the middle.
+    int32_t pos = ((scope_h_pos + SCOPE_H_POS_LIMIT) * (int32_t)visible_samples +
+                   SCOPE_H_POS_LIMIT - (scope_h_pos < 0)) / (2 * SCOPE_H_POS_LIMIT);
 
-    if (pos < 0) {
-        return 0;
-    }
     visible_samples += scope_yt_zoom();
     if (pos >= (int32_t)visible_samples) {
         return (uint16_t)(visible_samples - 1u);
@@ -2852,7 +2819,7 @@ static const char *scope_h_pos_label(void) {
 
     label[out++] = pos < 0 ? '-' : '+';
     if (unit_ns < 100u) {
-        uint32_t ns = (mag * 60u * unit_ns + SCOPE_H_POS_LIMIT / 2u) / SCOPE_H_POS_LIMIT;
+        uint32_t ns = (mag * (SCOPE_X_DIVS * 5u) * unit_ns + SCOPE_H_POS_LIMIT / 2u) / SCOPE_H_POS_LIMIT;
         if (ns < 1000u) {
             scope_format_u32(number, ns);
             out = scope_append_text(label, out, sizeof(label), number);
@@ -2869,7 +2836,7 @@ static const char *scope_h_pos_label(void) {
             out = scope_append_text(label, out, sizeof(label), "us");
         }
     } else if (unit_ns < 100000u) {
-        uint32_t us_x10 = (mag * 6u * unit_ns + SCOPE_H_POS_LIMIT * 5u) /
+        uint32_t us_x10 = (mag * (SCOPE_X_DIVS / 2u) * unit_ns + SCOPE_H_POS_LIMIT * 5u) /
             (SCOPE_H_POS_LIMIT * 10u);
         scope_format_u32(number, us_x10 / 10u);
         out = scope_append_text(label, out, sizeof(label), number);
@@ -2880,7 +2847,7 @@ static const char *scope_h_pos_label(void) {
         }
         out = scope_append_text(label, out, sizeof(label), "us");
     } else if (unit_ns < 100000000u) {
-        uint32_t ms_x10 = (mag * 6u * (unit_ns / 1000u) + SCOPE_H_POS_LIMIT * 5u) /
+        uint32_t ms_x10 = (mag * (SCOPE_X_DIVS / 2u) * (unit_ns / 1000u) + SCOPE_H_POS_LIMIT * 5u) /
             (SCOPE_H_POS_LIMIT * 10u);
         scope_format_u32(number, ms_x10 / 10u);
         out = scope_append_text(label, out, sizeof(label), number);
@@ -2891,7 +2858,7 @@ static const char *scope_h_pos_label(void) {
         }
         out = scope_append_text(label, out, sizeof(label), "ms");
     } else {
-        uint32_t s_x10 = (mag * 6u * (unit_ns / 1000000u) + SCOPE_H_POS_LIMIT * 5u) /
+        uint32_t s_x10 = (mag * (SCOPE_X_DIVS / 2u) * (unit_ns / 1000000u) + SCOPE_H_POS_LIMIT * 5u) /
             (SCOPE_H_POS_LIMIT * 10u);
         scope_format_u32(number, s_x10 / 10u);
         out = scope_append_text(label, out, sizeof(label), number);
@@ -2918,9 +2885,10 @@ static uint8_t scope_strip_cells(void) {
 }
 
 static uint16_t scope_plot_y(void) {
-    return (uint16_t)(PLOT_Y + scope_strip_height(scope_strip_cells()));
+    return PLOT_Y;
 }
 
+// Always whole rows per division: see scope_strip_height().
 static uint16_t scope_plot_h(void) {
     return (uint16_t)(PLOT_H - scope_strip_height(scope_strip_cells()));
 }
@@ -2948,7 +2916,9 @@ static int16_t scope_channel_base_center_for(uint8_t idx) {
 #if SCOPE_UI_SAFE_STUB
     return (int16_t)(scope_visible_grid_mid_y() + (idx ? 34 : -30));
 #else
-    return (int16_t)(scope_visible_grid_mid_y() + (idx ? 28 : -28));
+    // One division above and below the middle, on a line of the graticule.
+    int16_t division = (int16_t)(scope_visible_grid_height() / SCOPE_Y_DIVS);
+    return (int16_t)(scope_visible_grid_mid_y() + (idx ? division : -division));
 #endif
 }
 
@@ -3437,48 +3407,24 @@ static uint8_t softkeys_visible(void) {
 }
 
 static void draw_softkeys(void) {
-    uint16_t accent = mode_accent();
-    if (ui.mode == UI_MODE_DMM) {
-        draw_dmm_softkeys();
-        return;
+    if (ui.mode != UI_MODE_SCOPE) {
+        return; // the other modes always show their keys
     }
-    if (ui.mode == UI_MODE_GEN) {
-        lcd_rect(0, Y_SOFT, LCD_WIDTH, H_SOFT, D_BG);
-        draw_gen_param_row(GEN_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        return;
+    ui_draw_key_deck();
+    draw_scope_status_scale();
+    if (ui.scope_move_mode) {
+        draw_scope_move_param_row(UI_PARAM_ROW_X, UI_KEY_Y);
+    } else if (ui.scope_cursor_menu) {
+        draw_scope_cursor_param_row(UI_PARAM_ROW_X, UI_KEY_Y);
+    } else if (ui.scope_channel_menu) {
+        draw_scope_channel_param_row(UI_PARAM_ROW_X, UI_KEY_Y);
+    } else if (ui.scope_trigger_menu) {
+        draw_scope_trigger_param_row(UI_PARAM_ROW_X, UI_KEY_Y);
+    } else if (ui.scope_measure_menu) {
+        draw_scope_measure_param_row(UI_PARAM_ROW_X, UI_KEY_Y);
+    } else {
+        draw_scope_param_row(UI_PARAM_ROW_X, UI_KEY_Y);
     }
-    if (ui.mode == UI_MODE_SCOPE) {
-        lcd_rect(0, SCOPE_SOFTKEY_TOP, LCD_WIDTH, LCD_HEIGHT - SCOPE_SOFTKEY_TOP, D_BG);
-        draw_scope_status_scale();
-        if (ui.scope_move_mode) {
-            draw_scope_move_param_row(UI_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        } else if (ui.scope_cursor_menu) {
-            draw_scope_cursor_param_row(UI_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        } else if (ui.scope_channel_menu) {
-            draw_scope_channel_param_row(UI_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        } else if (ui.scope_trigger_menu) {
-            draw_scope_trigger_param_row(UI_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        } else if (ui.scope_measure_menu) {
-            draw_scope_measure_param_row(UI_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        } else {
-            draw_scope_param_row(UI_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
-        }
-        return;
-    }
-    const char *f1 = ui.mode == UI_MODE_SCOPE ? scope_display_label() : "WAVE";
-    const char *f2 = ui.mode == UI_MODE_SCOPE ? "VDIV" : "FREQ";
-    const char *f3 = ui.running ? "RUN" : "HOLD";
-    const char *f4 = ui.mode == UI_MODE_SCOPE ? scope_cursor_label() : "FREQ";
-    if (ui.mode == UI_MODE_GEN) {
-        f2 = "PARAM";
-        f3 = ui.running ? "STOP" : "START";
-        f4 = "VALUE";
-    }
-    lcd_rect(0, Y_SOFT, LCD_WIDTH, H_SOFT, C_BG);
-    draw_softkey(0, f1, accent);
-    draw_softkey(1, f2, accent);
-    draw_softkey(2, f3, accent);
-    draw_softkey(3, f4, accent);
 }
 
 static uint8_t dmm_sanitize_mode(uint8_t mode) {
@@ -3771,29 +3717,35 @@ static uint8_t dmm_voltage_warning_level(void) {
 }
 
 // ---------------------------------------------------------------------------
-// Multimeter screen: flat dark theme, rounded cards, anti-aliased type.
-// Layout (320x240): status bar 0-22, reading card 26-162, stats 168-204,
-// group pills 210-236. Continuity and live-wire states use one tall card
-// (26-204) instead of the reading card plus stats.
+// Multimeter screen: a glass panel in a graphite body (see ui_skin.c).
+// Layout (320x240): one glass panel holds the header (rows 0-23), the reading
+// with its component, the bar graph and the statistics; four keys below it.
 // ---------------------------------------------------------------------------
 
 enum {
-    DMM_X = 8,
-    DMM_W = 304,
-    DMM_IN_X = 20,
-    DMM_IN_W = 280,
-    DMM_STATUS_H = 22,
-    DMM_CARD_Y = 26,
-    DMM_CARD_H = 136,
-    DMM_VALUE_Y = DMM_CARD_Y + 27,
-    DMM_BAR_Y = DMM_CARD_Y + 113,
-    DMM_TALL_H = 178,
-    DMM_STATS_Y = 168,
-    DMM_STATS_H = 36,
-    DMM_STAT_WIDTH = 98,
-    DMM_STAT_STEP = 103,
-    DMM_KEYS_Y = 210,
-    DMM_KEYS_H = 26,
+    PANEL_X = 6,
+    PANEL_Y = 4,
+    PANEL_W = 308,
+    PANEL_R = 8,
+    DMM_X = PANEL_X,
+    DMM_W = PANEL_W,
+    DMM_PANEL_H = 196,
+    DMM_IN_X = 16,
+    DMM_IN_W = 288,
+    DMM_STATUS_H = 24,
+    DMM_VALUE_Y = 25,
+    DMM_TAG_Y = 28,
+    DMM_ART_CY = 72,
+    DMM_BAR_TOP = 113,
+    DMM_BAR_Y = DMM_BAR_TOP + 6,
+    DMM_BAR_SEGMENTS = 94,
+    DMM_STATS_Y = 155,
+    DMM_STATS_H = PANEL_Y + DMM_PANEL_H - 1 - DMM_STATS_Y,
+    DMM_STAT_STEP = 102,
+    DMM_KEYS_Y = UI_KEY_Y,
+    DMM_KEYS_H = UI_KEY_H,
+    DMM_KEY_W = 74,
+    DMM_KEY_STEP = 78,
 };
 
 static const char *const dmm_mode_names[] = {
@@ -3923,122 +3875,77 @@ static int16_t dmm_icon(int16_t x, int16_t y, const char *icon, uint16_t fg, uin
     return gfx_text(x, y, &font_icons, icon, fg, bg);
 }
 
-static void dmm_draw_pill_icon(int16_t right, uint16_t y, const char *icon, const char *label,
-                               uint16_t fill, uint16_t fg, uint16_t under, int16_t *left_out) {
-    uint16_t icon_w = icon ? (uint16_t)(gfx_text_width(&font_icons, icon) + 3u) : 0u;
-    uint16_t w = (uint16_t)(gfx_text_width(&font_small, label) + icon_w + 12u);
-    int16_t x = (int16_t)(right - (int16_t)w);
-    gfx_round_rect((uint16_t)x, y, w, 15, 7, fill, under);
-    if (icon) {
-        // Small icons are 9-12 px square; centre them in the 15 px pill.
-        int16_t size = (int16_t)(icon_w - 3u);
-        dmm_icon((int16_t)(x + 6), (int16_t)(y + (15 - size) / 2), icon, fg, fill);
-    }
-    gfx_text((int16_t)(x + 6 + (int16_t)icon_w), (int16_t)(y + 1), &font_small, label, fg, fill);
-    *left_out = (int16_t)(x - 4);
-}
-
-static void dmm_draw_pill(int16_t right, uint16_t y, const char *label, uint16_t fill, uint16_t fg, uint16_t under, int16_t *left_out) {
-    dmm_draw_pill_icon(right, y, 0, label, fill, fg, under, left_out);
-}
-
-// Battery: a filled body with the percentage inside, split in two colours
-// exactly at the fill edge; a small tip, straight left and rounded right.
-// Returns 1 when the cell is critically low (alert icon beside it).
-static uint8_t ui_draw_status_battery(uint8_t pct_value, uint8_t charging) {
-    enum { BX = STATUS_BATTERY_X, BY = 5, BW = 30, BH = 13, BR = 3, TIP_W = 2, TIP_H = 6, TIP_R = 2 };
+// The chip at the right of every header: charge, cell and what the screen is.
+// A low cell turns amber, then red. Returns the x left of the chip.
+static int16_t ui_draw_status_chip(int16_t right, uint8_t y, const char *tag, uint8_t pct_value, uint8_t charging) {
+    enum { H = 15, CELL_W = 14, CELL_H = 7, PAD = 5, GAP = 4 };
     uint8_t full = battery_display_full();
     uint8_t low = !charging && !full && pct_value <= BATTERY_WARN_PCT;
     uint8_t critical = low && pct_value <= BATTERY_LOW_PCT;
-    uint16_t level = (charging || full) ? D_GREEN : (critical ? D_RED : (low ? D_AMBER : D_TEXT));
-    // A low cell has hardly any fill to colour, so the empty body and the
-    // number carry the warning (contrast 7.2:1 amber, 5.8:1 red).
-    uint16_t empty = critical ? D_RED_TINT : (low ? D_SETTINGS_TINT : D_TRACK);
-    uint16_t empty_text = critical ? D_RED_TEXT : (low ? D_AMBER : D_TEXT);
-    uint16_t fill = full ? BW : (uint16_t)((uint32_t)(pct_value > 100u ? 100u : pct_value) * BW / 100u);
-    uint16_t tx = BX + BW + 1u;
-    uint16_t ty = BY + (BH - TIP_H) / 2u;
-    char num[4];
-    uint16_t tw;
-    int16_t nx;
+    uint16_t tone = (charging || full) ? D_GREEN : (critical ? D_RED_TEXT : (low ? D_AMBER : S_TITLE));
+    uint16_t rim = low ? tone : S_RIM;
+    uint16_t fill = (uint16_t)((uint32_t)(pct_value > 100u ? 100u : pct_value) * (CELL_W - 4u) / 100u);
+    uint16_t cell_y = (uint16_t)(y + (H - CELL_H) / 2u);
+    char num[6];
+    uint16_t w;
+    int16_t x;
 
-    // Tip first, as the right half of a wider rounded shape; the body
-    // then covers its left half and one background column keeps the gap.
-    gfx_round_rect((uint16_t)(tx + TIP_W - 2u * TIP_R), ty, 2u * TIP_R, TIP_H, TIP_R, D_TRACK, D_BG);
-    lcd_rect((uint16_t)(tx - 1u), BY, 1, BH, D_BG);
-    // Body, then the level: the same rounded body in the level colour,
-    // cut off where the fill ends. The number is drawn twice, cut at the
-    // same edge: dark on the fill, light on the empty part.
-    gfx_round_rect(BX, BY, BW, BH, BR, empty, D_BG);
-    if (fill) {
-        gfx_clip(-32768, (int16_t)(BX + fill - 1u));
-        gfx_round_rect(BX, BY, BW, BH, BR, level, D_BG);
-        gfx_clip_reset();
-    }
     scope_format_u32(num, full ? 100u : pct_value);
-    tw = gfx_text_width(&font_small, num);
-    nx = (int16_t)(BX + (BW - (int16_t)tw) / 2);
-    gfx_clip((int16_t)(BX + fill), 32767);
-    gfx_text(nx, BY, &font_small, num, empty_text, empty);
-    gfx_clip(-32768, (int16_t)(BX + fill - 1u));
-    gfx_text(nx, BY, &font_small, num, D_BG, level);
-    gfx_clip_reset();
-    return critical;
+    ui_text_append(num, "%", sizeof(num));
+    w = (uint16_t)(2u * PAD + gfx_text_width(&font_small, num) + GAP + CELL_W + 2u);
+    if (tag[0]) w = (uint16_t)(w + GAP + gfx_text_width(&font_small, tag));
+    x = (int16_t)(right - (int16_t)w);
+    gfx_card(x, y, w, H, 4, rim, rim);
+    gfx_card((int16_t)(x + 1), (int16_t)(y + 1), (uint16_t)(w - 2u), H - 2, 3, S_SHELF_HI, S_SHELF_LO);
+    x = (int16_t)(gfx_text((int16_t)(x + PAD), (int16_t)(y + 1), &font_small, num, tone, S_SHELF_LO) + GAP);
+    lcd_rect((uint16_t)x, cell_y, CELL_W, CELL_H, tone);
+    lcd_rect((uint16_t)(x + 1), (uint16_t)(cell_y + 1u), CELL_W - 2, CELL_H - 2, S_SHELF_LO);
+    if (full || fill) lcd_rect((uint16_t)(x + 2), (uint16_t)(cell_y + 2u), full ? CELL_W - 4 : fill, CELL_H - 4, tone);
+    lcd_rect((uint16_t)(x + CELL_W), (uint16_t)(cell_y + 2u), 1, CELL_H - 4, tone);
+    gfx_text((int16_t)(x + CELL_W + 2 + GAP), (int16_t)(y + 1), &font_small, tag, S_TITLE, S_SHELF_LO);
+    return (int16_t)(right - (int16_t)w);
 }
 
 // Free span of the status bar between the title and the icons, kept by
 // ui_draw_status_bar for strips drawn into it afterwards.
 static int16_t status_free_left, status_free_right;
 
-static void ui_draw_status_bar(const char *title, uint16_t dot) {
+// Title in tracked capitals after a coloured lamp, then the chip and, left of
+// it, what needs attention. The scope's header runs edge to edge; the others sit
+// in a panel. The caller has painted what lies behind.
+static void ui_draw_header(const char *title, uint16_t dot, const char *tag, uint8_t edge_to_edge) {
+    int16_t left = edge_to_edge ? 7 : 15, y = edge_to_edge ? 4 : 8;
+    uint8_t charging = battery_charge_indicator_visible();
     uint8_t pct_value = battery_percent();
-    int16_t x;
+    int16_t x = ui_draw_status_chip(edge_to_edge ? LCD_WIDTH - 4 : PANEL_X + PANEL_W - 6, (uint8_t)y, tag, pct_value, charging);
 
-    lcd_rect(0, 0, LCD_WIDTH, DMM_STATUS_H, D_BG);
-    gfx_round_rect(8, 8, 6, 6, 3, dot, D_BG);
-    status_free_left = gfx_text(19, 5, &font_small, title, D_TEXT, D_BG);
+    gfx_glow((int16_t)(left + 3), (int16_t)(y + 7), 8, 8, dot, 120);
+    gfx_card(left, (int16_t)(y + 4), 7, 7, 3, dot, dot);
+    status_free_left = gfx_text_caps((int16_t)(left + 13), (int16_t)(y + 1), &font_small, title, S_TITLE);
 
-    {
-        uint8_t charging = battery_charge_indicator_visible();
-        uint8_t critical = ui_draw_status_battery(pct_value, charging);
-        x = (int16_t)(STATUS_BATTERY_X - 4);
-        if (charging || critical) {
-            dmm_icon((int16_t)(x - 11), 6, charging ? ICON_CHARGE_SM : ICON_ALERT_SM, charging ? D_GREEN : D_RED, D_BG);
-            x = (int16_t)(x - 15);
-        }
+    x = (int16_t)(x - 3);
+    if (charging || (!battery_display_full() && pct_value <= BATTERY_LOW_PCT)) {
+        dmm_icon((int16_t)(x - 11), (int16_t)(y + 2), charging ? ICON_CHARGE_SM : ICON_ALERT_SM, charging ? D_GREEN : D_RED, D_BG);
+        x = (int16_t)(x - 14);
     }
     if (usb_cdc_is_configured()) {
-        dmm_icon((int16_t)(x - 12), 5, ICON_USB_SM, D_MUTED, D_BG);
-        x = (int16_t)(x - 16);
+        dmm_icon((int16_t)(x - 12), (int16_t)(y + 2), ICON_USB_SM, S_LABEL, D_BG);
+        x = (int16_t)(x - 15);
     }
     if (gen_running || gen_output_applied) {
-        dmm_draw_pill(x, 4, "GEN", D_GEN, D_BG, D_BG, &x);
+        gfx_text_right(x, (int16_t)(y + 1), &font_small, "GEN", D_GEN, D_BG);
+        x = (int16_t)(x - 24);
     }
     status_free_right = x;
 }
 
-static void dmm_draw_status_bar(void) {
-    ui_draw_status_bar("Multimeter", D_ACCENT);
-}
+// What a reading measures, whatever mode found it; it picks the colour and the
+// component drawn beside the number.
+typedef enum { KIND_VOLT_DC, KIND_VOLT_AC, KIND_OHM, KIND_DIODE, KIND_CAP, KIND_AMP, KIND_AMP_AC, KIND_TEMP, KIND_NONE } dmm_kind_t;
 
-static uint16_t dmm_value_color(uint8_t warning) {
-    if (warning >= 2u) {
-        return D_RED_TEXT;
-    }
-    if (warning) {
-        return D_AMBER;
-    }
-    return dmm_hold_active ? D_SUB : D_TEXT; // a held reading reads as frozen
-}
-
-// A solid tag placed left-aligned at x; returns the x after it.
-static int16_t dmm_draw_tag_left(int16_t x, uint16_t y, const char *icon, const char *label,
-                                 uint16_t fill, uint16_t fg, uint16_t under) {
-    int16_t left;
-    uint16_t icon_w = icon ? (uint16_t)(gfx_text_width(&font_icons, icon) + 3u) : 0u;
-    uint16_t w = (uint16_t)(gfx_text_width(&font_small, label) + icon_w + 12u);
-    dmm_draw_pill_icon((int16_t)(x + (int16_t)w), y, icon, label, fill, fg, under, &left);
-    return (int16_t)(x + (int16_t)w);
+static uint16_t dmm_kind_color(uint8_t kind) {
+    static const uint16_t colors[] = {S_BLUE, S_BLUE, S_OHM, S_DIODE, S_BLUE, S_AMP, S_AMP, S_BLUE, S_BLUE};
+    return colors[kind];
 }
 
 // In AUTO the title names what the meter detected, once it reports a reading.
@@ -4048,37 +3955,29 @@ static const char *dmm_card_title(void) {
     return dmm_auto_title(dmm_unit_text(), dmm_value_text(), dmm_reading_is_ac());
 }
 
-static void dmm_draw_card_header(const char *title, uint16_t card_color, uint8_t warning, uint8_t closed) {
-    int16_t right = (int16_t)(DMM_X + DMM_W - 12);
-    int16_t title_end;
-
-    title_end = gfx_text(DMM_IN_X, DMM_CARD_Y + 7, &font_medium, title, D_SUB, card_color);
-
-    if (dmm_hold_active) {
-        dmm_draw_pill_icon(right, DMM_CARD_Y + 8, ICON_PAUSE_SM, "HOLD", D_TEXT, D_BG, card_color, &right); // amber means CAUTION
+// One tag ending at `right`; returns where the next one ends.
+static int16_t dmm_draw_tag(int16_t right, const char *icon, const char *label, uint16_t color) {
+    int16_t x = (int16_t)(right - (int16_t)gfx_text_width(&font_small, label));
+    gfx_text(x, DMM_TAG_Y + 1, &font_small, label, color, D_BG);
+    if (icon) {
+        x = (int16_t)(x - 15);
+        dmm_icon(x, DMM_TAG_Y + 1, icon, color, D_BG);
     }
-    if (dmm_rel_active) {
-        dmm_draw_pill(right, DMM_CARD_Y + 8, "REL \xCE\x94", D_ACCENT, D_BG, card_color, &right);
-    }
+    return (int16_t)(x - 10);
+}
+
+// HOLD, REL, warnings and the jack to use: under the header, from the right.
+static void dmm_draw_tags(uint8_t warning, uint8_t closed) {
+    int16_t right = PANEL_X + PANEL_W - 7;
+
+    if (dmm_hold_active) right = dmm_draw_tag(right, ICON_PAUSE_SM, "HOLD", D_TEXT); // amber means CAUTION
+    if (dmm_rel_active) right = dmm_draw_tag(right, 0, "REL \xCE\x94", D_ACCENT);
     if (warning) {
-        // A solid tag, not a frame: frames are what dialogs look like.
-        const char *label = warning >= 2u ? "HIGH VOLTAGE" : "CAUTION";
-        uint16_t fill = warning >= 2u ? D_RED : D_AMBER;
-        int16_t x = (int16_t)(title_end + 8);
-        if (x + 27 + (int16_t)gfx_text_width(&font_small, label) <= right) {
-            dmm_draw_tag_left(x, DMM_CARD_Y + 8, ICON_ALERT_SM, label, fill, D_BG, card_color);
-        }
+        dmm_draw_tag(right, ICON_ALERT_SM, warning >= 2u ? "HIGH VOLTAGE" : "CAUTION", warning >= 2u ? D_RED : D_AMBER);
     } else if (dmm_current_mode()) {
-        const char *label = dmm_high_current_mode() ? "USE HI JACK" : "USE LO JACK";
-        int16_t x = (int16_t)(title_end + 8);
-        if (x + 15 + (int16_t)gfx_text_width(&font_small, label) <= right) {
-            dmm_icon(x, DMM_CARD_Y + 8, ICON_PLUG_SM, D_AMBER, card_color);
-            gfx_text((int16_t)(x + 15), DMM_CARD_Y + 9, &font_small, label, D_AMBER, card_color);
-        }
+        dmm_draw_tag(right, ICON_PLUG_SM, dmm_high_current_mode() ? "USE HI JACK" : "USE LO JACK", D_AMBER);
     } else if (closed) {
-        // An open circuit already reads OL.
-        int16_t x = (int16_t)(title_end + 8);
-        dmm_draw_tag_left(x, DMM_CARD_Y + 8, 0, "CLOSED", D_GREEN, D_BG, card_color);
+        dmm_draw_tag(right, 0, "CLOSED", D_GREEN); // an open circuit already reads OL
     }
 }
 
@@ -4101,16 +4000,17 @@ static uint16_t dmm_bar_length(uint32_t magnitude, uint32_t full_scale, uint16_t
     if (magnitude >= full_scale) {
         return width;
     }
-    // Reduce the 140/280-pixel span against the power-of-ten range first.
-    // Even at four decimals the remaining product then fits in 32 bits.
-    uint32_t divisor = full_scale;
-    uint32_t factor = width;
-    while (factor) {
-        uint32_t remainder = divisor % factor;
-        divisor = factor;
-        factor = remainder;
+    // magnitude * width / full_scale, one segment at a time: with four decimals
+    // the full scale is 10^8 and the product would not fit in 32 bits.
+    uint16_t length = 0;
+    for (uint32_t rest = 0; width; --width) {
+        rest += magnitude;
+        if (rest >= full_scale) {
+            rest -= full_scale;
+            ++length;
+        }
     }
-    return (uint16_t)(magnitude * (width / divisor) / (full_scale / divisor));
+    return length;
 }
 
 // Bar graph of the reading against the meter's current range. Positive
@@ -4133,96 +4033,78 @@ static dmm_bar_readout_t dmm_bar_readout(const char *value) {
     }
     bar.scale = fs;
     bar.negative = v < 0;
-    bar.length = dmm_bar_length((uint32_t)(v < 0 ? -v : v), fs, dmm_rel_active ? DMM_IN_W / 2u : DMM_IN_W);
+    bar.length = dmm_bar_length((uint32_t)(v < 0 ? -v : v), fs, dmm_rel_active ? DMM_BAR_SEGMENTS / 2u : DMM_BAR_SEGMENTS);
+    if (!bar.length && v) bar.length = 1; // something is there
     return bar;
 }
 
-static void dmm_draw_bar(dmm_bar_readout_t bar, const char *unit, uint16_t card_color, uint16_t fill_color) {
-    enum { BAR_Y = DMM_BAR_Y, LABEL_Y = DMM_BAR_Y + 7 };
+static void dmm_draw_bar(dmm_bar_readout_t bar, const char *unit, uint16_t color) {
+    enum { LABEL_Y = DMM_BAR_Y + 18, HALF = DMM_BAR_SEGMENTS / 2, LEFT = DMM_IN_X + 2, RIGHT = DMM_IN_X + DMM_IN_W - 2 };
     uint8_t decimals = dmm_stat_decimals();
     int32_t fs = bar.scale;
-    uint16_t len = bar.length;
+    uint8_t from = 0, to = (uint8_t)bar.length;
     char label[24];
 
-    gfx_round_rect(DMM_IN_X, BAR_Y, DMM_IN_W, 6, 3, D_TRACK, card_color);
+    if (dmm_rel_active) {
+        from = (uint8_t)(bar.negative ? HALF - bar.length : HALF);
+        to = (uint8_t)(from + bar.length);
+    } else if (bar.negative) {
+        from = (uint8_t)(DMM_BAR_SEGMENTS - bar.length);
+        to = DMM_BAR_SEGMENTS;
+    }
+    skin_bar(DMM_IN_X, DMM_BAR_Y, DMM_BAR_SEGMENTS, from, to, color);
     if (!fs) return;
 
     if (dmm_rel_active) {
-        uint16_t half = DMM_IN_W / 2u;
-        if (len) {
-            gfx_round_rect(bar.negative ? (uint16_t)(DMM_IN_X + half - len) : (uint16_t)(DMM_IN_X + half),
-                           BAR_Y, len, 6, len < 6u ? 0u : 3u, fill_color, D_TRACK);
-        }
-        lcd_rect(DMM_IN_X + half - 1u, BAR_Y - 3u, 2, 12, D_TEXT);
+        lcd_rect(DMM_IN_X + 2 + HALF * SKIN_BAR_PITCH, DMM_BAR_Y - 1u, 1, SKIN_BAR_H + 2, D_TEXT);
         dmm_bar_label(label, sizeof(label), "-", fs, decimals, unit);
-        gfx_text(DMM_IN_X, LABEL_Y, &font_small, label, D_MUTED, card_color);
+        gfx_text(LEFT, LABEL_Y, &font_small, label, S_LABEL, D_BG);
         dmm_bar_label(label, sizeof(label), "+", fs, decimals, unit);
-        gfx_text_right(DMM_IN_X + DMM_IN_W, LABEL_Y, &font_small, label, D_MUTED, card_color);
+        gfx_text_right(RIGHT, LABEL_Y, &font_small, label, S_LABEL, D_BG);
         ui_text_copy(label, "Ref ", sizeof(label));
         ui_text_append(label, dmm_rel_ref_value, sizeof(label));
-        gfx_text_center(DMM_IN_X, LABEL_Y, DMM_IN_W, &font_small, label, D_MUTED, card_color);
+        gfx_text_center(DMM_IN_X, LABEL_Y, DMM_IN_W, &font_small, label, S_LABEL, D_BG);
         return;
     }
-
-    {
-        if (len) {
-            gfx_round_rect(bar.negative ? (uint16_t)(DMM_IN_X + DMM_IN_W - len) : DMM_IN_X, BAR_Y, len, 6,
-                           len < 6u ? 0u : 3u, fill_color, D_TRACK);
-        }
-        for (uint8_t i = 1; i < 4u; ++i) {
-            lcd_rect((uint16_t)(DMM_IN_X + DMM_IN_W * i / 4u), BAR_Y + 8u, 1, 3, D_TRACK);
-        }
-        if (bar.negative) {
-            dmm_bar_label(label, sizeof(label), "-", fs, decimals, unit);
-            gfx_text(DMM_IN_X, LABEL_Y, &font_small, label, D_MUTED, card_color);
-            gfx_text_right(DMM_IN_X + DMM_IN_W, LABEL_Y, &font_small, "0", D_MUTED, card_color);
-        } else {
-            gfx_text(DMM_IN_X, LABEL_Y, &font_small, "0", D_MUTED, card_color);
-            dmm_bar_label(label, sizeof(label), "", fs, decimals, unit);
-            gfx_text_right(DMM_IN_X + DMM_IN_W, LABEL_Y, &font_small, label, D_MUTED, card_color);
-        }
-    }
+    dmm_bar_label(label, sizeof(label), bar.negative ? "-" : "", fs, decimals, unit);
+    gfx_text(LEFT, LABEL_Y, &font_small, bar.negative ? label : "0", S_LABEL, D_BG);
+    gfx_text_right(RIGHT, LABEL_Y, &font_small, bar.negative ? "0" : label, S_LABEL, D_BG);
 }
 
-static void dmm_draw_reading_value(const char *value, const char *unit, uint8_t warning, uint8_t closed) {
-    enum { VALUE_Y = DMM_VALUE_Y };
-    uint16_t card = D_CARD;
-    uint16_t value_color = closed ? D_GREEN : dmm_value_color(warning);
-    uint16_t unit_color = (warning || closed) ? value_color : D_ACCENT;
+// The number with its light, then the unit on the same baseline. Returns the x
+// after it.
+static int16_t dmm_draw_reading_value(const char *value, const char *unit, uint16_t value_color, uint16_t unit_color) {
+    enum { X = DMM_IN_X - 2, UNIT_DY = 29, LARGE_Y = DMM_VALUE_Y + 26 };
+    const lcd_font_t *font = &font_huge;
     int16_t x;
 
     if (!value[0] || ui_text_equal(value, "-----")) {
         // Waiting for the first reading.
-        gfx_text(DMM_IN_X, VALUE_Y, &font_huge, "----", D_TRACK, card);
-    } else if (ui_text_equal(value, "OPEN")) {
-        // Over limit / open circuit, written the way meters write it.
-        x = gfx_text(DMM_IN_X, VALUE_Y, &font_huge, "OL", D_SUB, card);
-        if (unit[0]) {
-            gfx_text((int16_t)(x + 6), (int16_t)(VALUE_Y + font_huge.ascent - font_large.ascent), &font_large, unit, D_MUTED, card);
-        }
-    } else if (ui_text_equal(value, "AUTO")) {
-        // AUTO DETECT before the meter has settled on a quantity.
-        gfx_text(DMM_IN_X, VALUE_Y + 26, &font_large, "Detecting", D_MUTED, card);
-    } else if (dmm_text_is_number(value) &&
-               gfx_text_width(&font_huge, value) + 6u + gfx_text_width(&font_large, unit) <= DMM_IN_W) {
-        x = gfx_text(DMM_IN_X, VALUE_Y, &font_huge, value, value_color, card);
-        // Units sit on the reading's baseline.
-        gfx_text((int16_t)(x + 6), (int16_t)(VALUE_Y + font_huge.ascent - font_large.ascent), &font_large, unit, unit_color, card);
-    } else {
-        uint16_t color = dmm_text_is_number(value) ? value_color : D_SUB;
-        x = gfx_text(DMM_IN_X, VALUE_Y + 26, &font_large, value, color, card);
-        if (unit[0]) {
-            gfx_text((int16_t)(x + 6), VALUE_Y + 26, &font_large, unit, unit_color, card);
-        }
+        return gfx_text(X, DMM_VALUE_Y, font, "----", S_RIM, D_BG);
     }
-
+    if (ui_text_equal(value, "AUTO")) {
+        // AUTO DETECT before the meter has settled on a quantity.
+        return gfx_text(X, LARGE_Y, &font_large, "Detecting", S_LABEL, D_BG);
+    }
+    if (ui_text_equal(value, "OPEN")) {
+        value = "OL"; // over limit / open circuit, written the way meters write it
+    } else if (!dmm_text_is_number(value) ||
+               gfx_text_width(font, value) + 6u + gfx_text_width(&font_large, unit) > DMM_IN_W) {
+        font = &font_large;
+    }
+    x = gfx_text_glow(X, font == &font_huge ? DMM_VALUE_Y : LARGE_Y, font, value, value_color);
+    if (unit[0]) {
+        // Units sit on the reading's baseline.
+        x = gfx_text((int16_t)(x + 6), font == &font_huge ? DMM_VALUE_Y + UNIT_DY : LARGE_Y, &font_large, unit, unit_color, D_BG);
+    }
+    return x;
 }
 
 typedef struct {
     const char *title;
     dmm_bar_readout_t bar;
     char value[12], unit[6], stats[3][12];
-    uint8_t mode, flags, warning, closed, live;
+    uint8_t mode, kind, flags, warning, closed, live;
 } dmm_readout_t;
 
 enum {
@@ -4235,6 +4117,32 @@ enum {
 
 static dmm_readout_t dmm_readouts[2];
 static uint8_t dmm_painted_slot, dmm_painted_valid, dmm_damage;
+
+static uint8_t dmm_reading_kind(uint8_t mode, const char *unit) {
+    switch (mode) {
+    case DMM_MODE_RES: return KIND_OHM;
+    case DMM_MODE_DIODE:
+    case DMM_MODE_CONT: return KIND_DIODE;
+    case DMM_MODE_CAP: return KIND_CAP;
+    case DMM_MODE_TEMP:
+    case DMM_MODE_TEMP_F: return KIND_TEMP;
+    case DMM_MODE_DCV: return KIND_VOLT_DC;
+    case DMM_MODE_ACV: return KIND_VOLT_AC;
+    case DMM_MODE_AC_HI_CURR:
+    case DMM_MODE_AC_LO_CURR: return KIND_AMP_AC;
+    case DMM_MODE_DC_HI_CURR:
+    case DMM_MODE_DC_LO_CURR: return KIND_AMP;
+    default: break;
+    }
+    // AUTO: the unit tells. The ohm sign ends in 0xA9.
+    uint8_t len = scope_text_len(unit), ac = dmm_reading_is_ac();
+    uint8_t last = len ? (uint8_t)unit[len - 1u] : 0u;
+    if (last == 0xA9u) return KIND_OHM;
+    if (last == 'V') return ac ? KIND_VOLT_AC : KIND_VOLT_DC;
+    if (last == 'A') return ac ? KIND_AMP_AC : KIND_AMP;
+    if (last == 'F' && (uint8_t)unit[0] != 0xC2u) return KIND_CAP;
+    return last == 'F' && (uint8_t)unit[1] == 0xB5u ? KIND_CAP : KIND_NONE;
+}
 
 static void dmm_make_readout(dmm_readout_t *out) {
     out->mode = ui.dmm_mode;
@@ -4253,6 +4161,7 @@ static void dmm_make_readout(dmm_readout_t *out) {
     out->warning = dmm_voltage_warning_level();
     out->closed = (uint8_t)(ui.dmm_mode == DMM_MODE_DIODE && !dmm_hold_active && dmm_diode_continuity_active());
     ui_text_copy(out->unit, dmm_unit_pretty(unit), sizeof(out->unit));
+    out->kind = dmm_reading_kind(out->mode, out->unit);
 
     // REL shows the sign of the difference and the precision of its reference.
     uint8_t relative_number = dmm_rel_active && dmm_text_is_number(value);
@@ -4278,56 +4187,138 @@ static void dmm_make_readout(dmm_readout_t *out) {
     }
 }
 
-static void dmm_draw_reading_card(const dmm_readout_t *readout, uint8_t parts) {
-    gfx_round_rect(DMM_X, DMM_CARD_Y, DMM_W, DMM_CARD_H, 14, D_CARD, D_BG);
-    if (parts & DMM_DRAW_HEADER) dmm_draw_card_header(readout->title, D_CARD, readout->warning, readout->closed);
-    if (parts & DMM_DRAW_VALUE) {
-        dmm_draw_reading_value(readout->value, readout->unit, readout->warning, readout->closed);
+// The bands a resistor of the measured value carries; none while open.
+static uint8_t dmm_resistor_bands(const dmm_readout_t *readout, uint8_t bands[4]) {
+    uint32_t digits = 0;
+    uint8_t exponent = readout->unit[0] == 'k' ? 3u : readout->unit[0] == 'M' ? 6u : 0u;
+    if (!dmm_text_is_number(readout->value)) return 0;
+    for (const char *p = readout->value; *p; ++p) {
+        if (*p >= '0' && *p <= '9') digits = digits * 10u + (uint32_t)(*p - '0');
     }
-    if ((parts & DMM_DRAW_BAR) && !dmm_is_temperature(readout->mode)) {
-        uint16_t bar_color = readout->warning >= 2u ? D_RED : (readout->warning ? D_AMBER : D_ACCENT);
-        dmm_draw_bar(readout->bar, readout->unit, D_CARD, bar_color);
+    return skin_resistor_bands(digits, dmm_text_decimals(readout->value), exponent, bands);
+}
+
+// The component, or the shape of the signal, in the room right of the number.
+static void dmm_draw_art(const dmm_readout_t *readout, int16_t left, uint16_t color) {
+    enum { RIGHT = PANEL_X + PANEL_W - 2, NARROW = 56, WIDEST = 132 };
+    // Tags such as HOLD need the rows above the component.
+    uint8_t tagged = dmm_hold_active || dmm_rel_active || readout->closed;
+    uint8_t rise = tagged ? 24 : 36;
+    int16_t mid;
+    if (left < RIGHT - WIDEST) left = RIGHT - WIDEST;
+    if (RIGHT - left < NARROW) return;
+    mid = (int16_t)((left + RIGHT) / 2);
+    uint8_t reach = (uint8_t)((RIGHT - left) / 2 - 4);
+    switch (readout->kind) {
+    case KIND_OHM: {
+        uint8_t bands[4];
+        uint8_t count = dmm_resistor_bands(readout, bands);
+        skin_tracks(mid, DMM_ART_CY, reach, rise, color);
+        skin_resistor(left, RIGHT, DMM_ART_CY, bands, count);
+        break;
     }
+    case KIND_DIODE:
+        skin_tracks(mid, DMM_ART_CY, reach, rise, color);
+        skin_diode(left, RIGHT, DMM_ART_CY);
+        break;
+    case KIND_CAP: {
+        char label[20];
+        ui_text_copy(label, dmm_text_is_number(readout->value) ? readout->value : "", sizeof(label));
+        if (label[0]) ui_text_append(label, readout->unit, sizeof(label));
+        skin_capacitor(mid, DMM_ART_CY - 4, label);
+        break;
+    }
+    case KIND_VOLT_DC:
+        skin_battery(left, RIGHT - 6, DMM_ART_CY);
+        break;
+    case KIND_VOLT_AC:
+    case KIND_AMP_AC:
+        skin_sine(left, RIGHT, DMM_ART_CY, 22, color);
+        break;
+    case KIND_AMP:
+        skin_direct((int16_t)(mid - 22), (int16_t)(mid + 22), DMM_ART_CY + 2, color);
+        break;
+    default:
+        break;
+    }
+}
+
+// Rows 24-111: light, component, number and tags.
+static void dmm_draw_reading(const dmm_readout_t *readout) {
+    enum { FLOOR_Y = 88, INNER_X = PANEL_X + 1, INNER_W = PANEL_W - 2 };
+    uint16_t accent = dmm_kind_color(readout->kind);
+    uint16_t color = readout->warning >= 2u ? D_RED_TEXT : readout->warning ? D_AMBER : readout->closed ? D_GREEN : accent;
+    uint16_t value_color = readout->kind == KIND_TEMP ? D_TEXT : color;
+    int16_t x;
+
+    if (readout->kind != KIND_TEMP) {
+        skin_floor(INNER_X, INNER_W, FLOOR_Y, DMM_BAR_TOP - 1, accent);
+        gfx_glow(248, DMM_ART_CY - 6, 66, 40, color, 92);
+        gfx_glow(80, DMM_ART_CY, 74, 38, color, 30);
+    }
+    if (readout->kind == KIND_CAP) skin_charge_curve(INNER_X + 20, PANEL_X + PANEL_W - 2, DMM_BAR_TOP - 8, 46, color);
+    if (readout->flags & 1u) value_color = gfx_blend(value_color, D_SUB, 6); // a held reading reads as frozen
+    // The number goes last so the component's light never covers it.
+    x = (int16_t)(DMM_IN_X - 2 + 6 + gfx_text_width(&font_huge, readout->value) + gfx_text_width(&font_large, readout->unit));
+    if (ui_text_equal(readout->value, "OPEN")) x = (int16_t)(DMM_IN_X + 86 + gfx_text_width(&font_large, readout->unit));
+    dmm_draw_art(readout, (int16_t)(x + 5), color);
+    dmm_draw_reading_value(readout->value, readout->unit, value_color, color);
+    dmm_draw_tags(readout->warning, readout->closed);
 }
 
 static void dmm_draw_stat(uint8_t i, const char *value) {
     static const char *const labels[3] = {"MIN", "AVG", "MAX"};
-    uint16_t x = (uint16_t)(DMM_X + i * DMM_STAT_STEP);
-    gfx_round_rect(x, DMM_STATS_Y, DMM_STAT_WIDTH, DMM_STATS_H, 10, D_CARD, D_BG);
-    gfx_text((int16_t)(x + 9u), DMM_STATS_Y + 4, &font_small, labels[i], D_MUTED, D_CARD);
-    gfx_text((int16_t)(x + 9u), DMM_STATS_Y + 16, &font_medium, value,
-             ui_text_equal(value, "--") ? D_MUTED : D_TEXT, D_CARD);
+    int16_t x = (int16_t)(DMM_IN_X + i * DMM_STAT_STEP);
+    uint8_t none = ui_text_equal(value, "--");
+    if (i) gfx_fade((int16_t)(x - 13), DMM_STATS_Y + 8, 1, DMM_STATS_H - 16, S_RIM, 200, 200);
+    gfx_text(x, DMM_STATS_Y + 4, &font_small, labels[i], S_LABEL, D_BG);
+    gfx_text(x, DMM_STATS_Y + 17, none ? &font_medium : &font_stat, value, none ? S_LABEL : D_TEXT, D_BG);
 }
 
-// Live wire: one tall card. Detected turns it red; the idle card says how
-// to use the mode, which is the one thing people get wrong with it.
-static void dmm_draw_live_card(uint8_t detected) {
-    enum { CX = DMM_X + 44, CY = DMM_CARD_Y + 86 };
-    uint16_t card = detected ? D_RED_CARD : D_CARD;
-    uint16_t icon_bg = detected ? D_RED : D_TRACK;
+// Live wire: the panel turns red once detected; idle it says how to use the
+// mode, which is the one thing people get wrong with it.
+static void dmm_draw_live(uint8_t detected) {
+    enum { CX = PANEL_X + 48, CY = 112, TEXT_X = PANEL_X + 92 };
+    uint16_t tone = detected ? D_RED : S_KEY_RIM_HI;
 
-    gfx_round_rect(DMM_X, DMM_CARD_Y, DMM_W, DMM_TALL_H, 14, card, D_BG);
-    gfx_text(DMM_IN_X, DMM_CARD_Y + 7, &font_medium, dmm_mode_names[ui.dmm_mode], detected ? D_RED_SUB : D_SUB, card);
-    gfx_round_rect(CX - 28, CY - 28, 56, 56, 28, icon_bg, card);
-    dmm_icon(CX - 16, CY - 16, ICON_ZAP_XL, detected ? D_BG : D_MUTED, icon_bg);
-    if (detected) {
-        gfx_text(DMM_X + 88, CY - 28, &font_large, "Detected", D_TEXT, card);
-        gfx_text(DMM_X + 89, CY + 6, &font_medium, "Confirm with a voltage reading", D_RED_SUB, card);
-    } else {
-        gfx_text(DMM_X + 88, CY - 28, &font_large, "No live wire", D_SUB, card);
-        gfx_text(DMM_X + 89, CY + 6, &font_medium, "Touch the red probe to the wire", D_MUTED, card);
-    }
+    if (detected) gfx_fade(PANEL_X + 1, DMM_STATUS_H, PANEL_W - 2, PANEL_Y + DMM_PANEL_H - DMM_STATUS_H - 1, D_RED, 72, 0);
+    gfx_glow(CX, CY, 58, 58, tone, detected ? 170 : 50);
+    gfx_card(CX - 28, CY - 28, 56, 56, 28, tone, detected ? D_RED : S_KEY_LO);
+    gfx_card(CX - 25, CY - 25, 50, 50, 25, S_SHELF_HI, S_GLASS_LO);
+    dmm_icon(CX - 16, CY - 16, ICON_ZAP_XL, detected ? D_RED : S_LABEL, D_BG);
+    gfx_text(TEXT_X, CY - 28, &font_large, detected ? "Detected" : "No live wire", detected ? D_TEXT : D_SUB, D_BG);
+    gfx_text(TEXT_X + 1, CY + 6, &font_medium, detected ? "Confirm with a voltage reading" : "Touch the red probe to the wire",
+             detected ? D_RED_SUB : S_LABEL, D_BG);
 }
 
-static void draw_dmm_immersive_panel(const dmm_readout_t *readout) {
-    lcd_rect(0, DMM_STATUS_H, LCD_WIDTH, DMM_KEYS_Y - DMM_STATUS_H - 2u, D_BG);
+static void ui_draw_panel_header(const char *title, uint16_t dot, const char *tag) {
+    skin_body();
+    skin_panel(PANEL_X, PANEL_Y, PANEL_W, DMM_PANEL_H, PANEL_R);
+    ui_draw_header(title, dot, tag, 0);
+}
 
-    if (ui.dmm_mode == DMM_MODE_LIVE) {
-        dmm_draw_live_card(readout->live);
+static void draw_dmm_panel(const dmm_readout_t *readout) {
+    static const char *const tags[DMM_MODE_COUNT] = {
+        "AUTO", "V DC", "V AC", "\xCE\xA9", "DIODE", "CAP", "LIVE", "CONT", "\xC2\xB0" "C", "A AC", "A DC", "mA AC", "mA DC", "\xC2\xB0" "F",
+    };
+    uint8_t live = ui.dmm_mode == DMM_MODE_LIVE;
+    uint16_t dot = live ? (readout->live ? D_RED : S_BLUE) : dmm_kind_color(readout->kind);
+
+    ui_draw_panel_header(live ? dmm_mode_names[DMM_MODE_LIVE] : readout->title, dot, tags[ui.dmm_mode]);
+    if (live) {
+        dmm_draw_live(readout->live);
         return;
     }
-
-    dmm_draw_reading_card(readout, DMM_DRAW_CARD);
+    dmm_draw_reading(readout);
+    gfx_card(PANEL_X + 1, DMM_BAR_TOP, PANEL_W - 2, DMM_STATS_Y - DMM_BAR_TOP, 0, S_SHELF_HI, S_SHELF_LO);
+    skin_rule(PANEL_X + 1, DMM_BAR_TOP, PANEL_W - 2);
+    skin_rule(PANEL_X + 1, DMM_STATS_Y - 1, PANEL_W - 2);
+    if (dmm_is_temperature(readout->mode)) {
+        gfx_text_center(PANEL_X, DMM_BAR_Y + 9, PANEL_W, &font_small, "K-type probe", S_LABEL, D_BG);
+    } else {
+        dmm_draw_bar(readout->bar, readout->unit,
+                     readout->warning >= 2u ? D_RED : readout->warning ? D_AMBER : dmm_kind_color(readout->kind));
+    }
     for (uint8_t i = 0; i < 3u; ++i) dmm_draw_stat(i, readout->stats[i]);
 }
 
@@ -4335,12 +4326,12 @@ static void dmm_draw_softkey_label(uint8_t mode, int16_t x, uint16_t fg, uint16_
     // Smooth versions of the symbols printed on the device's keys, from
     // font_icons. Unit marks sit centred on the capital letters beside them.
     enum {
-        W = 71,
-        // Capitals (2 px below the text top, 11 px tall) centred in the
-        // 26 px pill: rows 7..17 of 0..25.
-        TEXT_Y = DMM_KEYS_Y + 5,
+        W = DMM_KEY_W,
+        // Capitals (2 px below the text top, 11 px tall) centred in the key,
+        // a little lower than its middle to balance the lamp.
+        TEXT_Y = DMM_KEYS_Y + 9,
         CAP_MID_X2 = 2 * (TEXT_Y + 2) + 11, // twice the capitals' centre (top 2 px, 11 px tall)
-        CENTER_Y = DMM_KEYS_Y + 13,
+        CENTER_Y = DMM_KEYS_Y + 17,
         MARK_H = 11,
         MARK_GAP = 5,
         TEST_H = 20,
@@ -4387,7 +4378,7 @@ static void dmm_draw_softkey_label(uint8_t mode, int16_t x, uint16_t fg, uint16_
 // One dot per mode behind a softkey, the current one brighter: shows that
 // pressing the key again steps on, and how many modes the group holds.
 static void dmm_draw_group_dots(uint8_t group, uint16_t center_x, uint8_t active) {
-    enum { DOT = 2, STEP = 5, DOT_Y_OFFSET = 23 };
+    enum { DOT = 2, STEP = 5, DOT_Y_OFFSET = 28 };
     uint8_t count = dmm_groups[group].count;
     uint8_t current = dmm_group_choice[group];
     uint16_t x = (uint16_t)(center_x - (count * STEP - (STEP - DOT)) / 2u);
@@ -4396,30 +4387,27 @@ static void dmm_draw_group_dots(uint8_t group, uint16_t center_x, uint8_t active
         current = 0xFFu; // AUTO is not part of the group
     }
     for (uint8_t i = 0; i < count; ++i) {
-        uint16_t on = active ? D_BG : D_SUB;
-        uint16_t off = active ? D_MUTED : D_DISABLED;
+        uint16_t on = active ? D_TEXT : D_MUTED;
+        uint16_t off = S_KEY_RIM_HI;
         lcd_rect((uint16_t)(x + i * STEP), (uint16_t)(DMM_KEYS_Y + DOT_Y_OFFSET), DOT, DOT, i == current ? on : off);
     }
 }
 
 static void draw_dmm_softkeys(void) {
     uint8_t selected = ui.dmm_mode == DMM_MODE_AUTO ? DMM_GROUP_VOLTAGE : dmm_mode_group(ui.dmm_mode, 0);
-    lcd_rect(0, DMM_KEYS_Y - 2u, LCD_WIDTH, LCD_HEIGHT - DMM_KEYS_Y + 2u, D_BG);
     for (uint8_t i = 0; i < DMM_GROUP_COUNT; ++i) {
-        uint16_t x = (uint16_t)(9u + i * 77u);
+        uint16_t x = (uint16_t)(PANEL_X + i * DMM_KEY_STEP);
         uint8_t active = i == selected;
         uint8_t mode = active ? ui.dmm_mode : dmm_groups[i].modes[dmm_group_choice[i]];
-        uint16_t fill = active ? D_ACCENT : D_CARD;
-        gfx_round_rect(x, DMM_KEYS_Y, 71, DMM_KEYS_H, 13, fill, D_BG);
-        dmm_draw_softkey_label(mode, (int16_t)x, active ? D_BG : D_SUB, fill);
-        dmm_draw_group_dots(i, (uint16_t)(x + 71u / 2u), active);
+        uint16_t accent = dmm_kind_color(active ? dmm_readouts[dmm_painted_slot].kind : (uint8_t)KIND_NONE);
+        skin_key((int16_t)x, DMM_KEYS_Y, DMM_KEY_W, DMM_KEYS_H, accent, active);
+        dmm_draw_softkey_label(mode, (int16_t)x, active ? accent : D_SUB, S_KEY_LO);
+        dmm_draw_group_dots(i, (uint16_t)(x + DMM_KEY_W / 2u), active);
     }
 }
 
-static void draw_dmm(const dmm_readout_t *readout) {
-    lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, D_BG);
-    dmm_draw_status_bar();
-    draw_dmm_immersive_panel(readout);
+static void draw_dmm(void) {
+    draw_dmm_panel(&dmm_readouts[dmm_painted_slot]);
     draw_dmm_softkeys();
 }
 
@@ -5300,7 +5288,7 @@ static uint8_t scope_plot_raw(scope_plot_window_t w, uint16_t x, uint8_t ch, uin
                               uint8_t interpolate) {
     if (!width) return 128u;
     if (x > width) x = width;
-    // In fast Y-T modes count is the number of sample *intervals* across 12 divisions.
+    // In fast Y-T modes count is the number of sample *intervals* across the screen.
     uint16_t intervals = w.zoom ? w.count : (uint16_t)(w.count - 1u);
     uint32_t pos = (uint32_t)x * intervals;
     if (w.phase) pos += (w.phase * width + SCOPE_PHASE_ONE / 2) / SCOPE_PHASE_ONE;
@@ -5574,42 +5562,6 @@ static void scope_format_measure_voltage(char out[12], int32_t mv) {
     out[pos++] = (char)('0' + frac % 10u);
     out[pos++] = 'V';
     out[pos] = 0;
-}
-
-#if SCOPE_UI_SAFE_STUB
-static void scope_format_freq(char out[10]) {
-    uint32_t hz = 1000000000u / ((uint32_t)scope_record_count() * scope_sample_period_ns());
-    char number[11];
-    uint8_t n;
-
-    if (hz < 1000u) {
-        scope_format_u32(number, hz);
-        ui_text_copy(out, number, 6);
-        n = scope_text_len(number);
-        out[n++] = 'H';
-        out[n++] = 'Z';
-        out[n] = 0;
-    } else {
-        uint32_t khz_x10 = (hz + 50u) / 100u;
-        scope_format_u32(number, khz_x10 / 10u);
-        ui_text_copy(out, number, 6);
-        n = scope_text_len(number);
-        out[n++] = '.';
-        out[n++] = (char)('0' + khz_x10 % 10u);
-        out[n++] = 'K';
-        out[n++] = 'H';
-        out[n++] = 'Z';
-        out[n] = 0;
-    }
-}
-#endif
-
-static void draw_scope_cursor_readout(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t bg) {
-    (void)gx;
-    (void)gy;
-    (void)gw;
-    (void)gh;
-    (void)bg;
 }
 
 // Drawn as a rounded dialog further down, next to the other dialogs.
@@ -5887,30 +5839,6 @@ static void scope_pretty_value(const char *in, char *out, uint8_t size) {
     }
 }
 
-static uint16_t scope_tint(uint16_t color, uint16_t under) {
-    return gfx_blend(color, under, 4);
-}
-
-// A pill with an optional small label in front of a value, sized to fit.
-static uint16_t scope_pill_width(const char *label, const char *value) {
-    uint16_t w = (uint16_t)(gfx_text_width(&font_medium, value) + 14u);
-    if (label) {
-        w = (uint16_t)(w + gfx_text_width(&font_small, label) + 5u);
-    }
-    return w;
-}
-
-static void scope_draw_pill(int16_t x, uint16_t y, uint16_t w, const char *label, const char *value,
-                            uint16_t fill, uint16_t label_fg, uint16_t value_fg, uint16_t under) {
-    int16_t tx = (int16_t)(x + 7);
-    gfx_round_rect((uint16_t)x, y, w, SCOPE_PILL_H, 8, fill, under);
-    if (label) {
-        tx = gfx_text(tx, (int16_t)(y + 3u), &font_small, label, label_fg, fill);
-        tx = (int16_t)(tx + 5);
-    }
-    gfx_text(tx, (int16_t)(y + 1u), &font_medium, value, value_fg, fill);
-}
-
 static void scope_channel_range_text(uint8_t idx, char out[16]) {
     char raw[12];
     const char *value;
@@ -5946,101 +5874,81 @@ static void draw_scope_status_scale(void) {
                          items, n);
 }
 
-// Bottom bar: [CH1 20 mV]   [50 ns] [RUN]   [CH2 20 mV]
-static void draw_scope_scale_status(uint16_t y, uint16_t bg) {
-    char range[16];
-    char tb[16];
-    const char *run = scope_run_label();
-    uint16_t run_color = ui.running ? D_GREEN : D_AMBER;
-    uint8_t direct_ch = scope_direct_vdiv_channel();
-    uint16_t tb_w;
-    uint16_t run_w;
+// The keys under the picture: [CH1 20 mV] [20 us] [RUN] [CH2 20 mV]. The lamp of
+// a channel says it is on; the one the arrow keys act on glows.
+static void draw_scope_keys(void) {
+    enum { CH_W = 94, MID_W = 62, GAP = 2, X0 = 1, TEXT_Y = UI_KEY_Y + 9 };
+    char text[16];
     int16_t x;
 
-    lcd_rect(0, y, LCD_WIDTH, 19, bg);
-    scope_pretty_value(scope_timebase_label(), tb, sizeof(tb));
-
+    ui_draw_key_deck();
     for (uint8_t ch = 0; ch < SETTINGS_SCOPE_CHANNEL_COUNT; ++ch) {
         const char *label = ch ? "CH2" : "CH1";
-        const char *value = "off";
         uint16_t color = ch ? C_CH2 : C_CH1;
         uint8_t enabled = scope_ch_enabled[ch];
-        uint8_t selected = ch == direct_ch;
-        if (enabled) {
-            scope_channel_range_text(ch, range);
-            value = range;
-        }
-        uint16_t width = scope_pill_width(label, value);
-        x = ch ? (int16_t)(312 - width) : 8;
-        scope_draw_pill(x, (uint16_t)(y + 1u), width, label, value,
-                        selected ? color : enabled ? scope_tint(color, bg) : D_CARD,
-                        selected ? D_BG : enabled ? color : D_MUTED,
-                        selected ? D_BG : enabled ? D_TEXT : D_MUTED, bg);
+        uint8_t state = !enabled ? SKIN_KEY_DARK : ch == scope_direct_vdiv_channel() ? SKIN_KEY_GLOW : SKIN_KEY_LAMP;
+        x = ch ? X0 + CH_W + 2 * MID_W + 3 * GAP : X0;
+        skin_key(x, UI_KEY_Y, CH_W, UI_KEY_H, color, state);
+        ui_text_copy(text, "Off", sizeof(text));
+        if (enabled) scope_channel_range_text(ch, text);
+        x = (int16_t)(x + (CH_W - (int16_t)(gfx_text_width(&font_small, label) + 6u + gfx_text_width(&font_medium, text))) / 2);
+        x = gfx_text(x, TEXT_Y + 2, &font_small, label, enabled ? color : D_DISABLED, S_KEY_LO);
+        gfx_text((int16_t)(x + 6), TEXT_Y, &font_medium, text, enabled ? D_TEXT : D_DISABLED, S_KEY_LO);
     }
-
-    tb_w = scope_pill_width(0, tb);
-    run_w = scope_pill_width(0, run);
-    x = (int16_t)((LCD_WIDTH - (tb_w + 6u + run_w)) / 2u);
-    scope_draw_pill(x, (uint16_t)(y + 1u), tb_w, 0, tb, D_CARD, D_TEXT, D_TEXT, bg);
-    scope_draw_pill((int16_t)(x + (int16_t)tb_w + 6), (uint16_t)(y + 1u), run_w, 0, run,
-                    scope_tint(run_color, bg), run_color, run_color, bg);
-}
-
-// Dotted graticule: dots every 4 px on division lines, a finer dotted
-// centre cross with 1/5-division ticks. Collect pass marks the area once.
-static void scope_draw_graticule(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
-    uint16_t cx = (uint16_t)(gx + ((uint32_t)gw * (SCOPE_X_DIVS / 2u)) / SCOPE_X_DIVS);
-    uint16_t cy = (uint16_t)(gy + ((uint32_t)gh * (SCOPE_Y_DIVS / 2u)) / SCOPE_Y_DIVS);
-
-    gfx_round_rect(gx, gy, gw, gh, 10, D_PLOT, D_BG);
-    if (lcd_collecting()) {
-        return;
-    }
-    for (uint8_t div = 1; div < SCOPE_X_DIVS; ++div) {
-        uint16_t x = (uint16_t)(gx + ((uint32_t)gw * div) / SCOPE_X_DIVS);
-        for (uint16_t y = (uint16_t)(gy + 4u); y < (uint16_t)(gy + gh - 3u); y = (uint16_t)(y + 4u)) {
-            lcd_pixel((int16_t)x, (int16_t)y, D_PLOT_DOT);
-        }
-    }
-    for (uint8_t div = 1; div < SCOPE_Y_DIVS; ++div) {
-        uint16_t y = (uint16_t)(gy + ((uint32_t)gh * div) / SCOPE_Y_DIVS);
-        for (uint16_t x = (uint16_t)(gx + 4u); x < (uint16_t)(gx + gw - 3u); x = (uint16_t)(x + 4u)) {
-            lcd_pixel((int16_t)x, (int16_t)y, D_PLOT_DOT);
-        }
-    }
-    for (uint16_t y = (uint16_t)(gy + 3u); y < (uint16_t)(gy + gh - 2u); y = (uint16_t)(y + 2u)) {
-        lcd_pixel((int16_t)cx, (int16_t)y, D_PLOT_AXIS);
-    }
-    for (uint16_t x = (uint16_t)(gx + 3u); x < (uint16_t)(gx + gw - 2u); x = (uint16_t)(x + 2u)) {
-        lcd_pixel((int16_t)x, (int16_t)cy, D_PLOT_AXIS);
-    }
-    for (uint8_t t = 1; t < SCOPE_X_DIVS * 5u; ++t) {
-        uint16_t x = (uint16_t)(gx + ((uint32_t)gw * t) / (SCOPE_X_DIVS * 5u));
-        lcd_rect(x, (uint16_t)(cy - 2u), 1, 5, D_PLOT_AXIS);
-    }
-    for (uint8_t t = 1; t < SCOPE_Y_DIVS * 5u; ++t) {
-        uint16_t y = (uint16_t)(gy + ((uint32_t)gh * t) / (SCOPE_Y_DIVS * 5u));
-        lcd_rect((uint16_t)(cx - 2u), y, 5, 1, D_PLOT_AXIS);
-    }
+    x = X0 + CH_W + GAP;
+    skin_key(x, UI_KEY_Y, MID_W, UI_KEY_H, D_TEXT, SKIN_KEY_DARK);
+    scope_pretty_value(scope_timebase_label(), text, sizeof(text));
+    gfx_text_center(x, TEXT_Y, MID_W, &font_medium, text, D_TEXT, S_KEY_LO);
+    x = (int16_t)(x + MID_W + GAP);
+    skin_key(x, UI_KEY_Y, MID_W, UI_KEY_H, ui.running ? D_GREEN : D_AMBER, SKIN_KEY_GLOW);
+    gfx_text_center(x, TEXT_Y, MID_W, &font_medium, scope_run_label(), ui.running ? D_GREEN : D_AMBER, S_KEY_LO);
 }
 
 // The cell of one reading: CH1's come first, then CH2's.
 typedef struct { uint16_t x, y, w, h; } scope_cell_t;
 
 static scope_cell_t scope_strip_cell(unsigned index) {
-    scope_strip_t s = scope_strip_layout(scope_strip_cells());
+    uint8_t cells = scope_strip_cells();
+    scope_strip_t s = scope_strip_layout(cells);
     unsigned col = index % s.cols, x0 = PLOT_W * col / s.cols;
-    return (scope_cell_t){(uint16_t)(PLOT_X + x0), (uint16_t)(STRIP_Y + index / s.cols * s.row_h),
+    unsigned top = PLOT_Y + scope_plot_h() + (scope_strip_height(cells) - s.rows * s.row_h + 1u) / 2u;
+    return (scope_cell_t){(uint16_t)(PLOT_X + x0), (uint16_t)(top + index / s.cols * s.row_h),
                           (uint16_t)(PLOT_W * (col + 1u) / s.cols - x0), s.row_h};
 }
 
-// Readings above the plot, each label in its channel's colour. A value too
-// wide for its cell takes the small type first and then fewer decimals.
-static void draw_scope_measure_strip(void) {
-    enum { LABEL_GAP = 4, INSET = 2 };
-    if (!scope_measure_visible || !scope_frame_valid) return;
+// One or two readings have room for a large number.
+static int16_t scope_large_value(int16_t x, int16_t y, const char *value, uint8_t draw) {
+    char number[16];
+    uint8_t n = 0;
+    while (value[n] && value[n] != ' ' && n + 1u < sizeof(number)) {
+        number[n] = value[n];
+        ++n;
+    }
+    number[n] = 0;
+    if (value[n] != ' ' || !dmm_text_is_number(number)) {
+        if (draw) gfx_text(x, (int16_t)(y + 2), &font_medium, value, D_TEXT, S_SHELF_LO);
+        return (int16_t)(x + (int16_t)gfx_text_width(&font_medium, value));
+    }
+    if (draw) gfx_text(x, y, &font_stat, number, D_TEXT, S_SHELF_LO);
+    x = (int16_t)(x + (int16_t)gfx_text_width(&font_stat, number) + 4);
+    if (draw) gfx_text(x, (int16_t)(y + 2), &font_medium, value + n + 1, D_SUB, S_SHELF_LO);
+    return (int16_t)(x + (int16_t)gfx_text_width(&font_medium, value + n + 1));
+}
 
-    scope_strip_t s = scope_strip_layout(scope_strip_cells());
+// Readings below the plot as plain text, each label in its channel's colour. A
+// value too wide for its cell takes the small type first and then fewer decimals.
+static void draw_scope_measure_strip(void) {
+    enum { LABEL_GAP = 4, INSET = 7 };
+    uint8_t cells = scope_strip_cells();
+    uint16_t top = (uint16_t)(PLOT_Y + scope_plot_h()), height = scope_strip_height(cells);
+
+    if (!height) return;
+    gfx_card(PLOT_X, (int16_t)top, PLOT_W, height, 0, S_SHELF_HI, S_SHELF_LO);
+    gfx_fade(PLOT_X, (int16_t)top, PLOT_W, 1, S_RIM, 200, 200);
+    if (cells == 2u) gfx_fade(PLOT_X + PLOT_W / 2, (int16_t)(top + 7u), 1, (uint16_t)(height - 13u), S_RIM, 220, 220);
+    if (!scope_frame_valid) return;
+
+    scope_strip_t s = scope_strip_layout(cells);
     unsigned index = 0;
     for (unsigned ch = 0; ch < 2; ++ch) {
         for (unsigned i = 0; i < scope_readouts.count[ch]; ++i, ++index) {
@@ -6048,18 +5956,26 @@ static void draw_scope_measure_strip(void) {
             scope_cell_t cell = scope_strip_cell(index);
             const char *label = s.cols > 3u ? scope_measure_short_label(row->measure)
                                             : scope_measure_pretty_label(row->measure);
+            uint16_t label_w = gfx_text_width(&font_small, label), color = ch ? C_CH2 : C_CH1;
             const lcd_font_t *font = s.dense ? &font_small : &font_medium;
             char value[sizeof(row->value)];
-            uint16_t room = (uint16_t)(cell.w - gfx_text_width(&font_small, label) - LABEL_GAP - 2u * INSET);
+            uint16_t room = (uint16_t)(cell.w - label_w - LABEL_GAP - (s.cols > 3u ? INSET + 2 : 2 * INSET));
             int16_t x = (int16_t)(cell.x + INSET);
 
+            if (cells <= 2u) {
+                // The second one ends at the right edge.
+                if (index) x = (int16_t)(cell.x + cell.w - INSET - label_w - LABEL_GAP - scope_large_value(0, 0, row->value, 0));
+                x = gfx_text(x, (int16_t)(cell.y + 1u), &font_small, label, color, S_SHELF_LO);
+                scope_large_value((int16_t)(x + LABEL_GAP), (int16_t)(cell.y - 3), row->value, 1);
+                continue;
+            }
             ui_text_copy(value, row->value, sizeof(value));
             if (gfx_text_width(font, value) > room) font = &font_small;
             while (gfx_text_width(font, value) > room && scope_strip_shorten(value)) {
             }
-            x = gfx_text(x, (int16_t)(cell.y + (s.dense ? 0u : 2u)), &font_small, label, ch ? C_CH2 : C_CH1, D_BG);
+            x = gfx_text(x, (int16_t)(cell.y + (s.dense ? 0u : 2u)), &font_small, label, color, S_SHELF_LO);
             gfx_text((int16_t)(x + LABEL_GAP), (int16_t)(cell.y + (font == &font_small && !s.dense ? 2u : 0u)),
-                     font, value, D_TEXT, D_BG);
+                     font, value, D_TEXT, S_SHELF_LO);
         }
     }
 }
@@ -6119,23 +6035,21 @@ static int16_t scope_channel_center(int16_t base, uint8_t ch2) {
     return (int16_t)(base + (int16_t)pos);
 }
 
-static void draw_scope_move_marker(uint16_t gx, int16_t y, uint16_t color, char label[2], uint16_t bg) {
-    int16_t cy = y;
+// A channel's number on a tag whose tip points at its zero line.
+static void draw_scope_channel_tag(int16_t y, uint8_t ch, uint8_t strong) {
+    enum { HALF = 6, BODY = 11 };
+    uint16_t color = scope_channel_color((uint8_t)(ch + 1u));
+    char label[2] = {(char)('1' + ch), 0};
 
-    if (cy < 7) {
-        cy = 7;
-    } else if (cy > (int16_t)(LCD_HEIGHT - 8u)) {
-        cy = (int16_t)(LCD_HEIGHT - 8u);
-    }
-
-    for (int8_t dy = -5; dy <= 5; ++dy) {
+    for (int8_t dy = -HALF - 1; dy <= HALF + 1; ++dy) {
         uint8_t mag = (uint8_t)(dy < 0 ? -dy : dy);
-        uint8_t len = (uint8_t)(12u - mag);
-        lcd_rect((uint16_t)(gx + 1u), (uint16_t)(cy + dy), len, 1, color);
+        if (strong) lcd_rect(PLOT_X, (uint16_t)(y + dy), (uint16_t)(BODY + 2 + HALF - (mag ? mag - 1 : 0)), 1, D_TEXT);
     }
-    lcd_rect((uint16_t)(gx + 2u), (uint16_t)(cy - 3), 5, 7, color);
-    lcd_text((uint16_t)(gx + 3u), (uint16_t)(cy - 4), label, C_BG, color, 1);
-    (void)bg;
+    for (int8_t dy = -HALF; dy <= HALF; ++dy) {
+        uint8_t mag = (uint8_t)(dy < 0 ? -dy : dy);
+        lcd_rect(PLOT_X, (uint16_t)(y + dy), (uint16_t)(BODY + HALF - mag), 1, color);
+    }
+    gfx_text_center(PLOT_X, (int16_t)(y - 7), BODY + 2, &font_small, label, D_BG, color);
 }
 
 static uint8_t scope_h_value_outside_visible(void) {
@@ -6178,218 +6092,88 @@ static uint8_t scope_h_value_outside_visible(void) {
     return (uint8_t)(extra > remaining || (extra == remaining && acc));
 }
 
-static void draw_scope_hpos_label(int16_t x, uint16_t gy, uint16_t bg, uint8_t outside) {
-    int16_t cx = x;
-    const char *label = outside ? (scope_h_value_pos < 0 ? "<<" : ">>") : scope_h_pos_label();
-    uint16_t label_w = lcd_text_width(label, 1);
-    uint16_t label_x;
-    uint16_t label_y = (uint16_t)(gy + 11u); // below the pointer, clear of the measurement strip
-
-    if (!outside && !scope_h_value_pos) {
-        return;
-    }
-    if (cx < 1) {
-        cx = 1;
-    } else if (cx > (int16_t)(LCD_WIDTH - 2u)) {
-        cx = (int16_t)(LCD_WIDTH - 2u);
-    }
-    label_x = cx > (int16_t)(label_w / 2u) ? (uint16_t)(cx - (int16_t)(label_w / 2u)) : 0u;
-    if (label_x > LCD_WIDTH - label_w) {
-        label_x = (uint16_t)(LCD_WIDTH - label_w);
-    }
-    lcd_text(label_x, label_y, label, C_TEXT, bg, 1);
-}
-
-static void draw_scope_hpos_line(int16_t x, uint16_t gy, uint16_t bg, uint8_t outside) {
-    int16_t cx = x;
-
-    if (cx < 1) {
-        cx = 1;
-    } else if (cx > (int16_t)(LCD_WIDTH - 2u)) {
-        cx = (int16_t)(LCD_WIDTH - 2u);
-    }
-    // A small downward pointer at the top of the plot.
-    for (uint8_t r = 0; r < 5u; ++r) {
-        lcd_rect((uint16_t)(cx - 4 + r), (uint16_t)(gy + 1u + r), (uint16_t)(9u - 2u * r), 1, D_TEXT);
-    }
-    draw_scope_hpos_label(cx, gy, bg, outside);
-}
-
-static void draw_scope_hpos_marker(int16_t x, uint16_t gy) {
-    int16_t cx = x;
-    uint16_t top_y = (uint16_t)(gy + 1u);
-    uint16_t color = C_TEXT;
-
-    if (cx < 5) {
-        cx = 5;
-    } else if (cx > (int16_t)(LCD_WIDTH - 6u)) {
-        cx = (int16_t)(LCD_WIDTH - 6u);
-    }
-
-    for (int8_t dx = -4; dx <= 4; ++dx) {
-        uint8_t mag = (uint8_t)(dx < 0 ? -dx : dx);
-        uint8_t len = (uint8_t)(9u - mag);
-        lcd_rect((uint16_t)(cx + dx), top_y, 1, len, color);
-    }
-    lcd_rect((uint16_t)(cx - 2), (uint16_t)(top_y + 2u), 5, 4, color);
-}
-
-static void draw_scope_hpos_indicator(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t bg) {
-    int16_t center;
-    int16_t x;
-    uint16_t range;
-    uint8_t outside;
+// The time axis: a white pointer at the trigger's place on the top edge, with
+// the offset beside it once it was moved.
+static void draw_scope_hpos_indicator(uint16_t gx, uint16_t gy, uint16_t gw) {
+    uint8_t outside = scope_h_value_outside_visible();
+    uint8_t moving = ui.scope_move_mode && ui.scope_move_sel == SCOPE_MOVE_SEL_X;
+    uint8_t half = moving ? 7u : 5u;
+    int16_t x = (int16_t)(gx + gw / 2u + (int16_t)scope_h_pos * (int16_t)(gw / 2u) / SCOPE_H_POS_LIMIT);
 
     if (ui.scope_display == SCOPE_DISPLAY_XY) {
         return;
     }
-
-    range = (uint16_t)(gw / 2u - 1u);
-    center = (int16_t)(gx + gw / 2u);
-    x = (int16_t)(center + ((int16_t)scope_h_pos * (int16_t)range) / SCOPE_H_POS_LIMIT);
-    outside = scope_h_value_outside_visible();
-    if (ui.scope_move_mode && ui.scope_move_sel == SCOPE_MOVE_SEL_X) {
-        draw_scope_hpos_marker(x, gy);
-        if (outside) {
-            draw_scope_hpos_label(x, gy, bg, 1);
-        }
-    } else {
-        draw_scope_hpos_line(x, gy, bg, outside);
+    if (x < 1) x = 1;
+    if (x > (int16_t)LCD_WIDTH - 2) x = (int16_t)LCD_WIDTH - 2;
+    for (uint8_t r = 0; r < half; ++r) {
+        int16_t x0 = (int16_t)(x - half + 1 + r), x1 = (int16_t)(x + half - 1 - r);
+        if (x0 < 0) x0 = 0;
+        if (x1 >= (int16_t)LCD_WIDTH) x1 = LCD_WIDTH - 1;
+        lcd_rect((uint16_t)x0, (uint16_t)(gy + r), (uint16_t)(x1 - x0 + 1), 1, D_TEXT);
     }
-
-    (void)center;
-    (void)range;
-    (void)gh;
-    (void)bg;
+    if (scope_h_value_pos) {
+        const char *label = outside ? (scope_h_value_pos < 0 ? "<<" : ">>") : scope_h_pos_label();
+        char pretty[16];
+        scope_pretty_value(label, pretty, sizeof(pretty));
+        int16_t w = (int16_t)gfx_text_width(&font_small, pretty);
+        x = (int16_t)(x - w / 2);
+        if (x < 3) x = 3;
+        if (x > (int16_t)LCD_WIDTH - 3 - w) x = (int16_t)(LCD_WIDTH - 3 - w);
+        gfx_text_shadow(x, (int16_t)(gy + 8u), &font_small, pretty, D_TEXT);
+    }
 }
 
-static void draw_scope_channel_markers(uint16_t gx,
-                                       uint16_t gy,
-                                       uint16_t gh,
-                                       int16_t ch1_center,
-                                       int16_t ch2_center,
-                                       uint16_t bg) {
+static void draw_scope_channel_markers(uint16_t gy, uint16_t gh, int16_t ch1_center, int16_t ch2_center) {
     int16_t centers[2] = {ch1_center, ch2_center};
 
-    for (uint8_t i = 0; i < 2u; ++i) {
+    // The active channel's tag lies on top where the two meet.
+    for (uint8_t n = 0; n < 2u; ++n) {
+        uint8_t i = (uint8_t)(n ^ (ui.active_ch == 1u));
         int16_t y = centers[i];
-        uint16_t color = scope_channel_color((uint8_t)(i + 1u));
-        char label[2] = {(char)('1' + i), 0};
-
         if (!scope_ch_enabled[i]) {
             continue;
         }
-        if (y < (int16_t)(gy + 2u)) {
-            y = (int16_t)(gy + 2u);
+        if (y < (int16_t)(gy + 7u)) {
+            y = (int16_t)(gy + 7u);
         } else if (y > (int16_t)(gy + gh - 8u)) {
             y = (int16_t)(gy + gh - 8u);
         }
-        if (ui.scope_move_mode &&
-            ui.active_ch == i + 1u &&
-            (ui.scope_move_sel == SCOPE_MOVE_SEL_CHANNEL ||
-             ui.scope_move_sel == SCOPE_MOVE_SEL_Y)) {
-            draw_scope_move_marker(gx, y, color, label, bg);
-            continue;
-        }
-        {
-            // A small rounded tag on the plot's left edge, pointing at the
-            // channel's zero line; the active channel's tag is outlined.
-            int16_t ty = (int16_t)(y - 6);
-            uint8_t active = ui.active_ch == i + 1u;
-            if (ty < (int16_t)(gy + 1u)) {
-                ty = (int16_t)(gy + 1u);
-            }
-            if (active) {
-                gfx_round_rect((uint16_t)(gx + 1u), (uint16_t)ty, 15, 13, 4, D_TEXT, bg);
-                gfx_round_rect((uint16_t)(gx + 2u), (uint16_t)(ty + 1), 13, 11, 3, color, D_TEXT);
-            } else {
-                gfx_round_rect((uint16_t)(gx + 2u), (uint16_t)(ty + 1), 13, 11, 3, color, bg);
-            }
-            gfx_text_center((int16_t)(gx + 2u), (int16_t)(ty + 1), 13, &font_small, label, D_BG, color);
-            lcd_rect((uint16_t)(gx + 15u), (uint16_t)y, 3, 1, color);
-        }
+        draw_scope_channel_tag(y, i, ui.scope_move_mode && ui.active_ch == i + 1u &&
+                               (ui.scope_move_sel == SCOPE_MOVE_SEL_CHANNEL || ui.scope_move_sel == SCOPE_MOVE_SEL_Y));
     }
 }
 
-static void draw_scope_trigger_line(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t bg) {
-    if (ui.scope_trigger_mode == SCOPE_TRIGGER_FREE) return;
-    int16_t y;
+// The level the trigger waits for: a dashed line with a pointer at the right
+// edge, and the edge and level as plain text beside it.
+static void draw_scope_trigger_line(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
+    enum { TEXT_H = 15, POINTER = 6 };
     uint8_t src = scope_trigger_source_index();
-    uint16_t color = ui.scope_trigger_mode == SCOPE_TRIGGER_SINGLE ? C_WARN : scope_channel_color((uint8_t)(src + 1u));
-    const char *level = scope_trigger_level_label();
-    int16_t center;
+    uint16_t color = ui.scope_trigger_mode == SCOPE_TRIGGER_SINGLE ? C_WARN : S_TRIGGER;
+    char pretty[16];
+    int16_t y, text_y, x;
 
-    if (ui.scope_display == SCOPE_DISPLAY_XY ||
-        !scope_ch_enabled[src]) {
+    if (ui.scope_trigger_mode == SCOPE_TRIGGER_FREE || ui.scope_display == SCOPE_DISPLAY_XY || !scope_ch_enabled[src]) {
         return;
     }
-    center = scope_channel_center(scope_channel_base_center_for(src), src);
-    y = scope_scaled_sample_y(src, ui.scope_trigger_level, center, (int16_t)gh,
-                              (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u));
-    for (uint16_t x = (uint16_t)(gx + 1u); x < (uint16_t)(gx + gw - 1u); x = (uint16_t)(x + 8u)) {
-        lcd_rect(x, (uint16_t)y, 5, 1, color);
+    y = scope_scaled_sample_y(src, ui.scope_trigger_level, scope_channel_center(scope_channel_base_center_for(src), src),
+                              (int16_t)gh, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u));
+    for (uint16_t at = gx; at < (uint16_t)(gx + gw - POINTER); at = (uint16_t)(at + 8u)) {
+        lcd_rect(at, (uint16_t)y, 5, 1, color);
     }
-    {
-        enum { TAG_H = 14 };
-        char pretty[16];
-        const char *icon = ui.scope_trigger_edge ? ICON_EDGE_FALL_SM : ICON_EDGE_RISE_SM;
-        uint16_t fill = scope_tint(color, bg);
-        int16_t bottom = (int16_t)(gy + gh);
-        int16_t tag_y = (int16_t)(y > (int16_t)(gy + 18u) ? y - 16 : y + 3);
-        uint16_t w;
-        int16_t x;
-
-        // The key row covers the foot of the plot; the level stays readable above it.
-        if (softkeys_visible() && bottom > SCOPE_SOFTKEY_TOP) bottom = SCOPE_SOFTKEY_TOP;
-        if (tag_y > bottom - TAG_H - 2) tag_y = (int16_t)(bottom - TAG_H - 2);
-        scope_pretty_value(level, pretty, sizeof(pretty));
-        w = (uint16_t)(gfx_text_width(&font_small, pretty) + 11u + 4u + 12u);
-        x = (int16_t)(gx + gw - 6u - w);
-        gfx_round_rect((uint16_t)x, (uint16_t)tag_y, w, TAG_H, 7, fill, bg);
-        gfx_text((int16_t)(x + 6), (int16_t)(tag_y + 2), &font_icons, icon, color, fill);
-        gfx_text((int16_t)(x + 21), (int16_t)(tag_y + 1), &font_small, pretty, color, fill);
+    for (int8_t dy = -POINTER + 1; dy < POINTER; ++dy) {
+        uint8_t len = (uint8_t)(POINTER - (dy < 0 ? -dy : dy));
+        if (y + dy < (int16_t)gy || y + dy >= (int16_t)(gy + gh)) continue;
+        lcd_rect((uint16_t)(gx + gw - len), (uint16_t)(y + dy), len, 1, color);
     }
+    text_y = (int16_t)(y < (int16_t)(gy + 2u + TEXT_H) ? y + 3 : y - TEXT_H);
+    scope_pretty_value(scope_trigger_level_label(), pretty, sizeof(pretty));
+    x = (int16_t)(gx + gw - POINTER - 4u - gfx_text_width(&font_small, pretty));
+    gfx_text_shadow(x, text_y, &font_small, pretty, color);
+    gfx_text((int16_t)(x - 15), (int16_t)(text_y + 1), &font_icons,
+             ui.scope_trigger_edge ? ICON_EDGE_FALL_SM : ICON_EDGE_RISE_SM, color, D_BG);
 }
 
 #if SCOPE_UI_SAFE_STUB
-static int16_t scope_stub_amp(uint8_t ch2);
-
-static void draw_scope_measurements(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t bg) {
-    char ch1[10];
-    char ch2[10];
-    char freq[10];
-    uint32_t ch1_mv = (uint32_t)scope_stub_amp(0) * 16u * scope_vdiv_mv_for_channel(0) / gh;
-    uint32_t ch2_mv = (uint32_t)scope_stub_amp(1) * 16u * scope_vdiv_mv_for_channel(1) / gh;
-
-    scope_format_mv(ch1, ch1_mv, "PP");
-    scope_format_mv(ch2, ch2_mv, "PP");
-    scope_format_freq(freq);
-    if (scope_ch_enabled[0]) {
-        lcd_text((uint16_t)(gx + 5u), (uint16_t)(gy + 15u), ch1, C_CH1, bg, 1);
-    }
-    if (scope_ch_enabled[1]) {
-        lcd_text((uint16_t)(gx + 76u), (uint16_t)(gy + 15u), ch2, C_CH2, bg, 1);
-    }
-    lcd_text((uint16_t)(gx + gw - 58u), (uint16_t)(gy + 15u), freq, C_TEXT, bg, 1);
-}
-#endif
-
-#if SCOPE_UI_SAFE_STUB
-static void draw_scope_stub_grid(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t bg) {
-    lcd_rect(gx, gy, gw, gh, bg);
-    lcd_frame(gx, gy, gw, gh, C_GRID);
-    for (uint8_t div = 1; div < SCOPE_X_DIVS; ++div) {
-        uint16_t x = (uint16_t)(gx + ((uint32_t)gw * div) / SCOPE_X_DIVS);
-        lcd_rect(x, (uint16_t)(gy + 1u), 1, (uint16_t)(gh - 2u), C_GRID);
-    }
-    for (uint8_t div = 1; div < SCOPE_Y_DIVS; ++div) {
-        uint16_t y = (uint16_t)(gy + ((uint32_t)gh * div) / SCOPE_Y_DIVS);
-        lcd_rect((uint16_t)(gx + 1u), y, (uint16_t)(gw - 2u), 1, C_GRID);
-    }
-    lcd_rect((uint16_t)(gx + ((uint32_t)gw * 6u) / SCOPE_X_DIVS), (uint16_t)(gy + 1u), 2, (uint16_t)(gh - 2u), RGB565(67, 85, 95));
-    lcd_rect((uint16_t)(gx + 1u), (uint16_t)(gy + ((uint32_t)gh * 4u) / SCOPE_Y_DIVS), (uint16_t)(gw - 2u), 2, RGB565(67, 85, 95));
-}
-
 static int16_t scope_stub_y(uint16_t px, uint16_t width, int16_t center, int16_t amp, uint8_t phase_offset) {
     uint8_t phase = width ? (uint8_t)(((uint32_t)px * 256u / width + phase_offset) & 0xFFu) : phase_offset;
     return (int16_t)(center - scope_sine_interp(phase) * amp / 64);
@@ -6446,22 +6230,6 @@ static void scope_trace_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
     lcd_line(x0, a, x1, b, color);
 }
 
-// As on the original scope, join consecutive samples vertically at the
-// first sample's X. Coalesce flat runs without skipping any columns.
-static void scope_draw_columns(const scope_column_t *columns, uint16_t count, int16_t x0,
-                               int16_t top, int16_t bottom, uint16_t color) {
-    for (uint16_t i = 0; i < count;) {
-        uint16_t end = i + 1u;
-        int16_t lo = columns[i].top, hi = columns[i].bottom;
-        while (end < count && columns[end].top == lo && columns[end].bottom == hi) ++end;
-        if (lo < top) lo = top;
-        if (hi > bottom) hi = bottom;
-        if (lo <= hi) lcd_rect((uint16_t)(x0 + i), (uint16_t)lo, end - i,
-                               (uint16_t)(hi - lo + 1), color);
-        i = end;
-    }
-}
-
 static void draw_scope_afterglow_trace(uint8_t ch,
                                        int16_t x0,
                                        uint16_t width,
@@ -6481,7 +6249,13 @@ static void draw_scope_afterglow_trace(uint8_t ch,
 
     uint16_t count = scope_after_count[ch];
     if (count > width + 1u) count = width + 1u;
-    scope_draw_columns(scope_after_columns[ch], count, x0, top, bottom, scope_dim_color(color));
+    // As on the original scope, consecutive samples join at the first one's X.
+    for (uint16_t i = 0; i < count; ++i) {
+        int16_t lo = scope_after_columns[ch][i].top, hi = scope_after_columns[ch][i].bottom;
+        if (lo < top) lo = top;
+        if (hi > bottom) hi = bottom;
+        if (lo <= hi) lcd_rect((uint16_t)(x0 + i), (uint16_t)lo, 1, (uint16_t)(hi - lo + 1), scope_dim_color(color));
+    }
 }
 
 static void draw_scope_xy(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t color) {
@@ -6514,56 +6288,45 @@ static void draw_scope_xy(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, ui
     }
 }
 
-static void draw_scope_cursors(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh, uint16_t bg) {
-    (void)bg;
-    if (scope_fft_src == 4u && ui.scope_cursor_mode == SCOPE_CURSOR_BODE) {
-        uint16_t half_h = (uint16_t)(gh / 2u);
-        uint8_t sub = bode_cursor_sub;
-        for (uint8_t i = 0; i < 2u; ++i) {
-            uint16_t color = i == ui.scope_cursor_sel ? C_TEXT : C_MUTED;
-            if (sub == 0u) {
-                uint16_t x = (uint16_t)(gx + 1u + (uint32_t)scope_cursor_x[i] * (gw - 3u) / 255u);
-                lcd_rect(x, (uint16_t)(gy + 1u), 1, (uint16_t)(gh - 2u), color);
-                lcd_text((uint16_t)(x > 8u ? x - 7u : x), (uint16_t)(gy + 3u), i ? "F2" : "F1", color, bg, 1);
-            } else {
-                uint16_t base = (sub == 1u) ? gy : (uint16_t)(gy + half_h);
-                uint16_t y = (uint16_t)(base + 1u + (uint32_t)scope_cursor_y[i] * (half_h - 3u) / 255u);
-                lcd_rect((uint16_t)(gx + 1u), y, (uint16_t)(gw - 2u), 1, color);
-                const char *cl = (sub == 1u) ? (i ? "DB2" : "DB1") : (i ? "P2" : "P1");
-                lcd_text((uint16_t)(gx + 4u), (uint16_t)(y > 8u ? y - 7u : y), cl, color, bg, 1);
-            }
+// Cursor positions run from 0 to 255 across the whole plot.
+static uint16_t scope_cursor_px(uint8_t raw, uint16_t from, uint16_t size) {
+    uint16_t at = (uint16_t)((uint32_t)raw * size / 255u);
+    return (uint16_t)(from + (at < size ? at : size - 1u));
+}
+
+static void draw_scope_cursors(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
+    static const char *const names[5][2] = {{"T1", "T2"}, {"F1", "F2"}, {"Y1", "Y2"}, {"DB1", "DB2"}, {"P1", "P2"}};
+    uint8_t bode = scope_fft_src == 4u;
+    uint8_t vertical, name;
+
+    if (bode && ui.scope_cursor_mode == SCOPE_CURSOR_BODE) {
+        vertical = bode_cursor_sub == 0u;
+        name = vertical ? 1u : bode_cursor_sub == 1u ? 3u : 4u;
+        if (!vertical) {
+            gh = (uint16_t)(gh / 2u);
+            if (bode_cursor_sub != 1u) gy = (uint16_t)(gy + gh);
         }
+    } else if (ui.scope_cursor_mode == SCOPE_CURSOR_TIME) {
+        vertical = 1;
+        name = bode ? 3u : scope_fft_src == 1u || scope_fft_src == 2u ? 1u : 0u;
+    } else if (ui.scope_cursor_mode == SCOPE_CURSOR_LEVEL) {
+        vertical = 0;
+        name = bode ? 4u : 2u;
+        if (bode) gh = (uint16_t)(gh / 2u);
+    } else {
         return;
     }
-    if (ui.scope_cursor_mode == SCOPE_CURSOR_TIME) {
-        for (uint8_t i = 0; i < 2u; ++i) {
-            uint16_t x = (uint16_t)(gx + 1u + (uint32_t)scope_cursor_x[i] * (gw - 3u) / 255u);
-            uint16_t color = i == ui.scope_cursor_sel ? C_TEXT : C_MUTED;
-            lcd_rect(x, (uint16_t)(gy + 1u), 1, (uint16_t)(gh - 2u), color);
-            const char *cl;
-            if (scope_fft_src == 4u) {
-                cl = i ? "DB2" : "DB1";
-            } else if (scope_fft_src == 1u || scope_fft_src == 2u) {
-                cl = i ? "F2" : "F1";
-            } else {
-                cl = i ? "T2" : "T1";
-            }
-            lcd_text((uint16_t)(x > 8u ? x - 7u : x), (uint16_t)(gy + 3u), cl, color, bg, 1);
-        }
-    } else if (ui.scope_cursor_mode == SCOPE_CURSOR_LEVEL) {
-        uint16_t half_h = (uint16_t)(gh / 2u);
-        for (uint8_t i = 0; i < 2u; ++i) {
-            uint16_t y;
-            if (scope_fft_src == 4u) {
-                uint16_t base = (i == 0u) ? gy : (uint16_t)(gy + half_h);
-                y = (uint16_t)(base + 1u + (uint32_t)scope_cursor_y[i] * (half_h - 3u) / 255u);
-            } else {
-                y = (uint16_t)(gy + 1u + (uint32_t)scope_cursor_y[i] * (gh - 3u) / 255u);
-            }
-            uint16_t color = i == ui.scope_cursor_sel ? C_TEXT : C_MUTED;
-            lcd_rect((uint16_t)(gx + 1u), y, (uint16_t)(gw - 2u), 1, color);
-            const char *cl = (scope_fft_src == 4u) ? (i ? "P2" : "P1") : (i ? "Y2" : "Y1");
-            lcd_text((uint16_t)(gx + 4u), (uint16_t)(y > 8u ? y - 7u : y), cl, color, bg, 1);
+    for (uint8_t i = 0; i < 2u; ++i) {
+        uint16_t color = i == ui.scope_cursor_sel ? D_TEXT : D_MUTED;
+        if (vertical) {
+            uint16_t x = scope_cursor_px(scope_cursor_x[i], gx, gw);
+            lcd_rect(x, gy, 1, gh, color);
+            gfx_text_shadow((int16_t)(x + 20u > gx + gw ? x - 18u : x + 3u), (int16_t)(gy + 8u), &font_small, names[name][i], color);
+        } else {
+            uint16_t top = bode && ui.scope_cursor_mode == SCOPE_CURSOR_LEVEL && i ? (uint16_t)(gy + gh) : gy;
+            uint16_t y = scope_cursor_px(scope_cursor_y[i], top, gh);
+            lcd_rect(gx, y, gw, 1, color);
+            gfx_text_shadow((int16_t)(gx + 22u), (int16_t)(y > gy + 15u ? y - 14u : y + 2u), &font_small, names[name][i], color);
         }
     }
 }
@@ -6685,7 +6448,7 @@ typedef struct { int16_t x0, y0, x1, y1; } scope_damage_rect_t;
 static struct {
     union {
         int16_t y[2][SCOPE_SLOW_ROLL_MAX_POINTS];
-        scope_column_t columns[2][PLOT_W - 2];
+        scope_column_t columns[2][PLOT_W];
     };
     uint16_t count, seq;
     int16_t offset;
@@ -6703,6 +6466,8 @@ static void scope_damage_add(int x0, int y0, int x1, int y1) {
 
 // A piece of a trace: only what falls inside the plot can change.
 static void scope_damage_include(int x0, int y0, int x1, int y1) {
+    if (x0 < PLOT_X) x0 = PLOT_X;
+    if (x1 > PLOT_X + PLOT_W - 1) x1 = PLOT_X + PLOT_W - 1;
     int top = scope_plot_y() + 1, bottom = scope_plot_y() + scope_plot_h() - 2;
     if (y0 < top) y0 = top;
     if (y1 > bottom) y1 = bottom;
@@ -6710,7 +6475,7 @@ static void scope_damage_include(int x0, int y0, int x1, int y1) {
 }
 
 static int roll_x(int i) {
-    return PLOT_X + 1 + i * (PLOT_W - 3) / (SCOPE_SLOW_ROLL_MAX_POINTS - 1);
+    return PLOT_X + i * PLOT_W / SCOPE_SLOW_ROLL_MAX_POINTS;
 }
 
 // Readings whose value changed join the damage. Another set of readings can
@@ -6722,6 +6487,10 @@ static void scope_include_changed_measurements(void) {
         for (unsigned i = 0; i < scope_readouts.count[ch]; ++i, ++index) {
             if (!(scope_readouts.changed[ch] & scope_measure_bit(scope_readouts.row[ch][i].measure))) continue;
             scope_cell_t cell = scope_strip_cell(index);
+            if (scope_strip_cells() <= 2u) { // the large value fills the strip
+                cell.y = (uint16_t)(PLOT_Y + scope_plot_h());
+                cell.h = scope_strip_height(scope_strip_cells());
+            }
             scope_damage_add(cell.x, cell.y, cell.x + cell.w - 1, cell.y + cell.h - 1);
         }
     }
@@ -6779,41 +6548,39 @@ static void roll_prepare_damage(void) {
     scope_painted.offset = offset;
 }
 
-static scope_column_t scope_clipped_column(scope_column_t c) {
-    unsigned lo = c.top, hi = c.bottom;
-    unsigned top = scope_plot_y() + 1u, bottom = scope_plot_y() + scope_plot_h() - 2u;
-    if (lo < top) lo = top;
-    if (hi > bottom) hi = bottom;
-    return lo <= hi ? (scope_column_t){lo, hi} : (scope_column_t){255u, 0u};
-}
-
 static void scope_yt_prepare_damage(void) {
     uint8_t channels = scope_ch_enabled[0] | (scope_ch_enabled[1] << 1u);
-    uint16_t width = PLOT_W - 3u, x = PLOT_X + 1u;
+    int16_t top = (int16_t)scope_plot_y(), height = (int16_t)scope_plot_h();
+    uint8_t first = (uint8_t)(top + 1), last = (uint8_t)(top + height - 2);
     scope_partial = scope_painted.yt_valid && scope_painted.timebase == ui.scope_timebase &&
                    scope_painted.yt_channels == channels;
     scope_damage = (scope_damage_rect_t){LCD_WIDTH, LCD_HEIGHT, -1, -1};
     for (uint8_t ch = 0; ch < 2; ++ch) {
         if (!(channels & (1u << ch)) || (scope_hide_traces & (1u << ch))) continue;
-        int16_t top = (int16_t)scope_plot_y(), height = (int16_t)scope_plot_h();
         int16_t center = scope_channel_center(scope_channel_base_center_for(ch), ch);
-        const scope_trace_cache_t *trace = scope_trace_prepare(ch, x, center, height, width,
-                                                              (int16_t)(top + 1), (int16_t)(top + height - 2));
+        const scope_trace_cache_t *trace = scope_trace_prepare(ch, PLOT_X, center, height, PLOT_W, first, last);
+        scope_column_t *painted = scope_painted.columns[ch];
+        scope_column_t old = scope_trace_extent(painted, trace->count, first, last);
+        scope_column_t new = scope_trace_extent(trace->columns, trace->count, first, last);
+        // The light under a trace is graded over its whole height.
+        uint8_t regrade = old.top != new.top || old.bottom != new.bottom;
+        int foot = (old.bottom > new.bottom ? old.bottom : new.bottom) + SCOPE_TRACE_HALO;
         for (uint16_t i = 0; i < trace->count; ++i) {
-            scope_column_t prev = scope_painted.columns[ch][i];
-            scope_column_t next = scope_clipped_column(trace->columns[i]);
-            if (scope_partial && (prev.top != next.top || prev.bottom != next.bottom)) {
-                scope_damage_include(x + i, prev.top, x + i, prev.bottom);
-                scope_damage_include(x + i, next.top, x + i, next.bottom);
+            scope_column_t next = trace->columns[i];
+            if (scope_partial && (regrade || painted[i].top != next.top || painted[i].bottom != next.bottom)) {
+                int lo = painted[i].top < next.top ? painted[i].top : next.top;
+                int hi = painted[i].bottom > next.bottom ? painted[i].bottom : next.bottom;
+                scope_damage_include(PLOT_X + i - 1, lo - SCOPE_TRACE_HALO, PLOT_X + i + 1,
+                                     hi + SCOPE_TRACE_HALO > foot ? hi + SCOPE_TRACE_HALO : foot);
             }
-            scope_painted.columns[ch][i] = next;
+            painted[i] = next;
         }
     }
     uint8_t can_reuse = scope_partial;
     if (scope_measure_visible) scope_include_changed_measurements();
     if (can_reuse && !scope_partial) {
-        // Strip and plot share the space between the header and the scale bar.
-        scope_damage = (scope_damage_rect_t){PLOT_X, STRIP_Y, PLOT_X + PLOT_W - 1, PLOT_Y + PLOT_H - 1};
+        // Strip and plot share the space between the header and the keys.
+        scope_damage = (scope_damage_rect_t){PLOT_X, PLOT_Y, PLOT_X + PLOT_W - 1, PLOT_Y + PLOT_H - 1};
         scope_partial = 1;
     }
     scope_painted.yt_valid = 1;
@@ -6848,8 +6615,8 @@ static void draw_scope_slow_roll_trace(uint8_t ch,
     uint16_t first = 0;
     if (scope_partial) {
         // Include a neighbour on each side: a segment can cross the clip boundary.
-        int left = (scope_damage.x0 - x0) * (int)(SCOPE_SLOW_ROLL_MAX_POINTS - 1) / width - scope_roll_display_offset - 1;
-        int end = (scope_damage.x1 - x0) * (int)(SCOPE_SLOW_ROLL_MAX_POINTS - 1) / width - scope_roll_display_offset + 3;
+        int left = (scope_damage.x0 - x0) * (int)SCOPE_SLOW_ROLL_MAX_POINTS / width - scope_roll_display_offset - 1;
+        int end = (scope_damage.x1 - x0) * (int)SCOPE_SLOW_ROLL_MAX_POINTS / width - scope_roll_display_offset + 3;
         if (end <= 0 || left >= count) return;
         if (left > 0) first = (uint16_t)left;
         if (end < count) count = (uint16_t)end;
@@ -6862,7 +6629,7 @@ static void draw_scope_slow_roll_trace(uint8_t ch,
             continue;
         }
         int16_t y = scope_partial ? scope_painted.y[ch][display_i] : scope_roll_y(ch, i, center, gh);
-        x = (int16_t)(x0 + ((uint32_t)(uint16_t)display_i * width) / (SCOPE_SLOW_ROLL_MAX_POINTS - 1u));
+        x = (int16_t)(x0 + ((uint32_t)(uint16_t)display_i * width) / SCOPE_SLOW_ROLL_MAX_POINTS);
         if (!have_prev) {
             if (y >= top && y <= bottom) lcd_pixel(x, y, color);
             prev_x = x;
@@ -6876,37 +6643,30 @@ static void draw_scope_slow_roll_trace(uint8_t ch,
     }
 }
 
-static void draw_scope_trace(uint16_t color,
-                             uint8_t ch2,
-                             int16_t x0,
-                             int16_t center,
-                             uint16_t width,
-                             uint16_t gy,
-                             uint16_t gh) {
-    scope_trace_cache_t *trace;
+static const scope_trace_cache_t *scope_visible_trace(uint8_t ch, int16_t center, uint16_t gy, uint16_t gh) {
+    const scope_trace_cache_t *trace;
+    if (!scope_ch_enabled[ch] || (scope_hide_traces & (1u << ch))) {
+        return 0;
+    }
+    trace = scope_trace_prepare(ch, PLOT_X, center, (int16_t)gh, PLOT_W, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u));
+    return trace->count < 2u ? 0 : trace;
+}
 
-    if (!scope_ch_enabled[ch2 ? 1u : 0u]) {
-        return;
+// The light under both traces first, so that neither dims the other's line.
+static void draw_scope_traces(const int16_t centers[2], uint16_t gy, uint16_t gh) {
+    for (uint8_t pass = 0; pass < 2u; ++pass) {
+        for (uint8_t ch = 0; ch < 2u; ++ch) {
+            const scope_trace_cache_t *trace = scope_visible_trace(ch, centers[ch], gy, gh);
+            uint16_t color = ch ? C_CH2 : C_CH1;
+            if (!trace) continue;
+            if (pass) {
+                scope_trace_draw(trace->columns, trace->count, trace->x0, trace->min_y, trace->max_y, color);
+            } else {
+                scope_trace_fill(trace->columns, trace->count, trace->x0,
+                                 scope_trace_extent(trace->columns, trace->count, (uint8_t)trace->min_y, (uint8_t)trace->max_y), color);
+            }
+        }
     }
-    trace = scope_trace_prepare(ch2,
-                                x0,
-                                center,
-                                (int16_t)gh,
-                                width,
-                                (int16_t)(gy + 1u),
-                                (int16_t)(gy + gh - 2u));
-    if (trace->count < 2u) {
-        return;
-    }
-
-    if (!ch2 && (scope_hide_traces == 1 || scope_hide_traces == 3)) {
-        return; 
-    }
-    if (ch2 && (scope_hide_traces == 2 || scope_hide_traces == 3)) {
-        return; 
-    }
-
-    scope_draw_columns(trace->columns, trace->count, x0, trace->min_y, trace->max_y, color);
 }
 
 static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
@@ -6919,7 +6679,7 @@ static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_
     int16_t prev_y = -1;
     int16_t prev_x = 0;
     uint16_t math_color = RGB565(255, 0, 255);
-    uint16_t width = (uint16_t)(gw - 3u);
+    uint16_t width = gw;
     uint8_t slow_roll = scope_slow_roll_active();
     scope_plot_window_t window = {0};
     if (!slow_roll) window = scope_plot_window();
@@ -6941,7 +6701,7 @@ static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_
                 prev_y = -1;
                 continue;
             }
-            x_offset = (uint16_t)((uint32_t)display_i * width / (SCOPE_SLOW_ROLL_MAX_POINTS - 1u));
+            x_offset = (uint16_t)((uint32_t)display_i * width / SCOPE_SLOW_ROLL_MAX_POINTS);
         } else {
             x_offset = i;
             raw0 = scope_plot_raw(window, x_offset, 0, width, 1);
@@ -6954,7 +6714,7 @@ static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_
         int32_t computed_y = center_y - scope_mv_to_pixels(mv, vdiv, (int16_t)gh);
         if (computed_y < gy + 1) computed_y = gy + 1;
         if (computed_y > gy + gh - 2) computed_y = gy + gh - 2;
-        int16_t x = (int16_t)(gx + 1u + x_offset);
+        int16_t x = (int16_t)(gx + x_offset);
         if (prev_y != -1) {
             lcd_line(prev_x, prev_y, x, (int16_t)computed_y, math_color);
         }
@@ -6963,22 +6723,55 @@ static void ui_draw_math_waveform(uint16_t gx, uint16_t gy, uint16_t gw, uint16_
     }
 }
 
+static void draw_scope_plot(uint16_t gx, uint16_t gy, uint16_t gw, uint16_t gh) {
+    if (ui.scope_display == SCOPE_DISPLAY_XY) {
+        draw_scope_xy(gx, gy, gw, gh, D_SCOPE);
+    } else if (scope_fft_src == 4u && !scope_slow_roll_active()) {
+        ui_draw_bode(gx, gy, gw, gh);
+    } else {
+        int16_t centers[2];
+        for (uint8_t ch = 0; ch < 2u; ++ch) {
+            centers[ch] = scope_channel_center(scope_channel_base_center_for(ch), ch);
+        }
+        if (scope_slow_roll_active()) {
+            draw_scope_slow_roll_trace(0, (int16_t)gx, gw, centers[0], gy, gh, C_CH1);
+            draw_scope_slow_roll_trace(1, (int16_t)gx, gw, centers[1], gy, gh, C_CH2);
+        } else {
+            draw_scope_afterglow_trace(0, (int16_t)gx, gw, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u), C_CH1);
+            draw_scope_afterglow_trace(1, (int16_t)gx, gw, (int16_t)(gy + 1u), (int16_t)(gy + gh - 2u), C_CH2);
+            draw_scope_traces(centers, gy, gh);
+        }
+        if (scope_fft_src != 4u) {
+            ui_draw_math_waveform(gx, gy, gw, gh);
+            draw_scope_channel_markers(gy, gh, centers[0], centers[1]);
+            draw_scope_trigger_line(gx, gy, gw, gh);
+        }
+    }
+    draw_scope_cursors(gx, gy, gw, gh);
+    draw_scope_hpos_indicator(gx, gy, gw);
+}
+
 static void draw_scope_immersive(void) {
-    const uint16_t grid_bg = D_PLOT;
     uint16_t gx = PLOT_X, gy = scope_plot_y(), gw = PLOT_W, gh = scope_plot_h();
 
     if (!scope_partial) {
-        lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, D_BG);
-        ui_draw_status_bar(scope_title(), D_SCOPE);
+        if (lcd_collecting()) { // the picture fills the display
+            lcd_mark_dirty(0, 0, LCD_WIDTH, LCD_HEIGHT);
+            return;
+        }
+        gfx_card(0, 0, LCD_WIDTH, PLOT_Y, 0, S_SHELF_HI, S_SHELF_LO);
+        gfx_fade(0, PLOT_Y - 1, LCD_WIDTH, 1, S_RIM, 200, 200);
+        // The scale strip needs the room while a key row covers the keys.
+        ui_draw_header(softkeys_visible() ? "Scope" : scope_title(), D_SCOPE, "OSC", 1);
     }
 
 #if SCOPE_UI_SAFE_STUB
     scope_sanitize_state();
     int16_t ch1_center = scope_channel_center((int16_t)(gy + gh / 2u - 30u), 0);
     int16_t ch2_center = scope_channel_center((int16_t)(gy + gh / 2u + 34u), 1);
-    draw_scope_stub_grid(gx, gy, gw, gh, grid_bg);
+    scope_grid_draw(ui_settings.scope_grid, gy, gh, 1);
     if (ui.scope_display == SCOPE_DISPLAY_XY) {
-        draw_scope_xy(gx, gy, gw, gh, C_SCOPE);
+        draw_scope_xy(gx, gy, gw, gh, D_SCOPE);
     } else {
         if (ui.scope_afterglow) {
             if (scope_ch_enabled[0]) {
@@ -6994,63 +6787,30 @@ static void draw_scope_immersive(void) {
         if (scope_ch_enabled[1]) {
             draw_scope_stub_trace(gx, gy, gw, gh, ch2_center, (int16_t)(scope_stub_amp(1) + 12), C_CH2, (uint8_t)(ui.scope_phase + 64u));
         }
-        draw_scope_channel_markers(gx, gy, gh, ch1_center, ch2_center, grid_bg);
+        draw_scope_channel_markers(gy, gh, ch1_center, ch2_center);
     }
-    draw_scope_trigger_line(gx, gy, gw, gh, grid_bg);
-    draw_scope_cursors(gx, gy, gw, gh, grid_bg);
-    draw_scope_cursor_readout(gx, gy, gw, gh, grid_bg);
-    draw_scope_hpos_indicator(gx, gy, gw, gh, grid_bg);
-    draw_scope_measurements(gx, gy, gw, gh, grid_bg);
-    draw_scope_scale_status(220, grid_bg);
+    draw_scope_trigger_line(gx, gy, gw, gh);
+    draw_scope_cursors(gx, gy, gw, gh);
+    draw_scope_hpos_indicator(gx, gy, gw);
+    if (!softkeys_visible()) draw_scope_keys();
     return;
 #endif
 
+    draw_scope_measure_strip();
     if (scope_frame_valid && scope_fft_view()) {
-        draw_scope_measure_strip();
         ui_draw_fft_view(gx, gy, gw, gh);
-        draw_scope_scale_status(220, D_BG);
-        ui_draw_math_menu();
-        return;
-    }
-
-    scope_draw_graticule(gx, gy, gw, gh);
-
-    if (scope_frame_valid || !scope_hw_enabled() || scope_fft_src == 4u) {
-        if (ui.scope_display == SCOPE_DISPLAY_XY) {
-            draw_scope_xy(gx, gy, gw, gh, C_SCOPE);
-        } else {
-            int16_t plot_x0 = (int16_t)(gx + 1u);
-            uint16_t plot_w = (uint16_t)(gw - 3u);
-            int16_t ch1_center = scope_channel_center((int16_t)(gy + gh / 2u - 28u), 0);
-            int16_t ch2_center = scope_channel_center((int16_t)(gy + gh / 2u + 28u), 1);
-            if (scope_slow_roll_active()) {
-                draw_scope_slow_roll_trace(0, plot_x0, plot_w, ch1_center, gy, gh, C_CH1);
-                draw_scope_slow_roll_trace(1, plot_x0, plot_w, ch2_center, gy, gh, C_CH2);
-            } else if (scope_fft_src == 4u) {
-                ui_draw_bode(gx, gy, gw, gh);
-            } else {
-                draw_scope_afterglow_trace(0, plot_x0, plot_w, gy + 1, gy + gh - 2, C_CH1);
-                draw_scope_afterglow_trace(1, plot_x0, plot_w, gy + 1, gy + gh - 2, C_CH2);
-                draw_scope_trace(C_CH1, 0, plot_x0, ch1_center, plot_w, gy, gh);
-                draw_scope_trace(C_CH2, 1, plot_x0, ch2_center, plot_w, gy, gh);
-            }
-            if (scope_fft_src != 4u) {
-                ui_draw_math_waveform(gx, gy, gw, gh);
-                draw_scope_channel_markers(gx, gy, gh, ch1_center, ch2_center, grid_bg);
-                draw_scope_trigger_line(gx, gy, gw, gh, grid_bg);
-            }
-        }
-        draw_scope_cursors(gx, gy, gw, gh, grid_bg);
-        draw_scope_cursor_readout(gx, gy, gw, gh, grid_bg);
-        draw_scope_hpos_indicator(gx, gy, gw, gh, grid_bg);
-        draw_scope_measure_strip();
     } else {
-        gfx_text_center((int16_t)gx, (int16_t)(gy + 80u), gw, &font_medium,
-                        scope_hw_ready() ? "Waiting for trigger" : "Starting FPGA", D_MUTED, grid_bg);
+        scope_grid_draw(ui_settings.scope_grid, gy, gh, 1);
+        if (scope_frame_valid || !scope_hw_enabled() || scope_fft_src == 4u) {
+            draw_scope_plot(gx, gy, gw, gh);
+        } else {
+            gfx_text_center((int16_t)gx, (int16_t)(gy + gh / 2u - 26u), gw, &font_medium,
+                            scope_hw_ready() ? "Waiting for trigger" : "Starting FPGA", D_SUB, D_BG);
+        }
     }
 
     if (!scope_partial) {
-        draw_scope_scale_status(220, D_BG);
+        if (!softkeys_visible()) draw_scope_keys();
         ui_draw_math_menu();
     }
 }
@@ -7280,85 +7040,83 @@ static const char *const gen_wave_names[] = {
     "Multi-audio", "Sinker pulse", "Lorentz", "Triangle", "Noise", "Arbitrary",
 };
 
-// Preview: a rounded plot with a dotted centre line and the waveform drawn
-// anti-aliased in the generator's violet.
-static void draw_gen_wave_preview(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t bg) {
-    uint16_t center_y = (uint16_t)(y + h / 2u);
-    uint16_t plot_x0 = (uint16_t)(x + 8u);
-    uint16_t plot_w = (uint16_t)(w - 16u);
+// Preview: a dark plot with the waveform glowing in the generator's violet.
+static void draw_gen_wave_preview(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    int16_t center_y = (int16_t)(y + h / 2u);
+    int16_t plot_x0 = (int16_t)(x + 9u);
+    uint16_t plot_w = (uint16_t)(w - 18u);
     int16_t amp = (int16_t)(h / 2u - 12u);
-    int16_t prev_x = (int16_t)plot_x0;
-    int16_t prev_y = gen_wave_preview_y(0, plot_w, (int16_t)center_y, amp);
+    int16_t prev;
 
-    gfx_round_rect(x, y, w, h, 10, D_PLOT, bg);
-    if (!lcd_collecting()) {
-        for (uint16_t px = (uint16_t)(x + 6u); px < (uint16_t)(x + w - 6u); px = (uint16_t)(px + 3u)) {
-            lcd_pixel((int16_t)px, (int16_t)center_y, D_PLOT_AXIS);
-        }
-        for (uint8_t q = 1; q < 4u; ++q) {
-            uint16_t gx = (uint16_t)(x + (uint32_t)w * q / 4u);
-            for (uint16_t py = (uint16_t)(y + 5u); py < (uint16_t)(y + h - 5u); py = (uint16_t)(py + 4u)) {
-                lcd_pixel((int16_t)gx, (int16_t)py, D_PLOT_DOT);
-            }
-        }
+    gfx_card((int16_t)x, (int16_t)y, w, h, 5, S_RIM, S_KEY_LO);
+    gfx_card((int16_t)(x + 1u), (int16_t)(y + 1u), (uint16_t)(w - 2u), (uint16_t)(h - 2u), 4, S_GLASS_LO, S_GLASS_HI);
+    if (lcd_collecting()) return;
+    for (uint8_t q = 1; q < 8u; ++q) {
+        gfx_fade((int16_t)(x + (uint32_t)w * q / 8u), (int16_t)(y + 1u), 1, (uint16_t)(h - 2u), S_RIM, 90, 90);
+        if (q < 4u) gfx_fade((int16_t)(x + 1u), (int16_t)(y + (uint32_t)h * q / 4u), (uint16_t)(w - 2u), 1, S_RIM, q == 2u ? 200 : 90, q == 2u ? 200 : 90);
     }
-    // One column at a time: a solid span from this point to the next, two
-    // pixels thick, with a soft pixel at each end. Unlike joined line
-    // segments this never paints over itself, so the trace stays even.
-    (void)prev_x;
+    prev = gen_wave_preview_y(0, plot_w, center_y, amp);
     for (uint16_t px = 0; px < plot_w; ++px) {
-        int16_t y0 = px ? prev_y : gen_wave_preview_y(0, plot_w, (int16_t)center_y, amp);
-        int16_t y1 = gen_wave_preview_y((uint16_t)(px + 1u), plot_w, (int16_t)center_y, amp);
-        int16_t lo = y0 < y1 ? y0 : y1;
-        int16_t hi = (int16_t)((y0 > y1 ? y0 : y1) + 1);
-        int16_t sx = (int16_t)(plot_x0 + px);
-        lcd_rect((uint16_t)sx, (uint16_t)lo, 1, (uint16_t)(hi - lo + 1), D_GEN);
-        lcd_pixel(sx, (int16_t)(lo - 1), gfx_blend(D_GEN, D_PLOT, 6));
-        lcd_pixel(sx, (int16_t)(hi + 1), gfx_blend(D_GEN, D_PLOT, 6));
-        prev_y = y1;
+        int16_t next = gen_wave_preview_y((uint16_t)(px + 1u), plot_w, center_y, amp);
+        int16_t lo = prev < next ? prev : next, hi = prev < next ? next : prev;
+        int16_t at = (int16_t)(plot_x0 + px);
+        // Light between the curve and the middle, strongest at the curve.
+        if (hi + 1 < center_y) gfx_fade(at, (int16_t)(hi + 1), 1, (uint16_t)(center_y - hi - 1), D_GEN, 96, 4);
+        if (lo > center_y + 1) gfx_fade(at, (int16_t)(center_y + 1), 1, (uint16_t)(lo - center_y - 1), D_GEN, 4, 96);
+        skin_curve_column(at, lo, (int16_t)(hi + 1), D_GEN);
+        prev = next;
     }
 }
 
+enum {
+    GEN_CARD_Y = 27, GEN_CARD_H = 168,
+    GEN_WAVE_X = 11, GEN_WAVE_W = 223,
+    GEN_OUT_X = 238, GEN_OUT_W = 71,
+};
 
-// The frequency large, waveform, amplitude and duty above it, and the
-// preview in one card. DC has no frequency: its name stays the large text.
-static void draw_gen_wave_card(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+static void gen_draw_card(int16_t x, uint16_t w, uint16_t light, uint16_t alpha) {
+    gfx_card(x, GEN_CARD_Y, w, GEN_CARD_H, 6, S_RIM, S_KEY_LO);
+    gfx_card((int16_t)(x + 1), GEN_CARD_Y + 1, (uint16_t)(w - 2u), GEN_CARD_H - 2, 5, S_SHELF_HI, S_SHELF_LO);
+    gfx_fade((int16_t)(x + 2), GEN_CARD_Y + 2, (uint16_t)(w - 4u), GEN_CARD_H - 4, light, alpha, 0);
+}
+
+// The waveform's name large with its shape below, frequency and amplitude
+// beside it as they are set. DC has no frequency.
+static void draw_gen_wave_card(void) {
+    enum { X = GEN_WAVE_X, W = GEN_WAVE_W, RIGHT = X + W - 9 };
     uint8_t wave = ui.gen_wave < SIGGEN_WAVE_COUNT ? ui.gen_wave : SIGGEN_WAVE_SINE;
-    uint8_t dc = wave == SIGGEN_WAVE_DC;
     char freq[16];
     char summary[32];
+
     format_frequency_hz(freq, ui.gen_freq_hz);
-    format_gen_summary(summary, dc ? "" : gen_wave_names[wave], gen_clamped_amp_tenths(),
+    format_gen_summary(summary, wave == SIGGEN_WAVE_DC ? "" : freq, gen_clamped_amp_tenths(),
                        gen_wave_uses_duty() && wave != SIGGEN_WAVE_ARBITRARY ? gen_clamped_duty() : 0u);
-    gfx_round_rect(x, y, w, h, 14, D_CARD, D_BG);
-    gfx_text((int16_t)(x + 12u), (int16_t)(y + 6u), &font_small, summary, D_MUTED, D_CARD);
-    gfx_text((int16_t)(x + 12u), (int16_t)(y + 17u), &font_large, dc ? gen_wave_names[wave] : freq, D_TEXT, D_CARD);
-    draw_gen_wave_preview((uint16_t)(x + 8u), (uint16_t)(y + 54u), (uint16_t)(w - 16u), (uint16_t)(h - 62u), D_CARD);
+    gen_draw_card(X, W, D_GEN, 44);
+    gfx_text(X + 9, GEN_CARD_Y + 5, &font_small, "WAVEFORM", S_LABEL, S_SHELF_LO);
+    gfx_text_right(RIGHT, GEN_CARD_Y + 5, &font_small, summary, D_SUB, S_SHELF_LO);
+    gfx_text(X + 9, GEN_CARD_Y + 17, &font_large, gen_wave_names[wave], D_TEXT, S_SHELF_LO);
+    draw_gen_wave_preview(X + 6, GEN_CARD_Y + 50, W - 12, GEN_CARD_H - 56);
 }
 
-// Output state: a tall card with a power icon, green when the output is on.
-static void draw_gen_output_panel(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t bg) {
+// Output state: a round power button that lights up green while the output is on.
+static void draw_gen_output_panel(void) {
+    enum { X = GEN_OUT_X, W = GEN_OUT_W, CX = X + W / 2, CY = GEN_CARD_Y + 78, R = 23 };
     uint8_t on = ui.running;
-    uint16_t card = on ? D_GREEN_CARD : D_CARD;
-    uint16_t accent = on ? D_GREEN : D_MUTED;
-    uint16_t cx = (uint16_t)(x + w / 2u);
-    uint16_t cy = (uint16_t)(y + h / 2u - 6u);
+    uint16_t color = on ? D_GREEN : S_KEY_RIM_HI;
 
-    gfx_round_rect(x, y, w, h, 14, card, bg);
-    gfx_text_center((int16_t)x, (int16_t)(y + 6u), w, &font_small, "OUTPUT", on ? D_GREEN_SUB : D_MUTED, card);
-    gfx_round_rect((uint16_t)(cx - 22u), (uint16_t)(cy - 22u), 44, 44, 22, on ? D_GREEN : D_TRACK, card);
-    gfx_text((int16_t)(cx - 8u), (int16_t)(cy - 8u), &font_icons, ICON_START_MD, on ? D_BG : D_SUB, on ? D_GREEN : D_TRACK);
-    gfx_text_center((int16_t)x, (int16_t)(cy + 28u), w, &font_large, on ? "On" : "Off", on ? D_TEXT : D_SUB, card);
-    // The key that switches the output, centred under On/Off (key cap: icon + 10 px).
-    ui_draw_keycap((int16_t)(cx - (gfx_text_width(&font_icons, ICON_PLAYPAUSE_SM) + 10u) / 2u), (int16_t)(y + h - 26u),
-                   ICON_PLAYPAUSE_SM, 0, card);
-    (void)accent;
+    gen_draw_card(X, W, on ? D_GREEN : S_RIM, on ? 26 : 20);
+    if (on) gfx_glow(CX, CY, 34, 64, D_GREEN, 110);
+    gfx_text_center(X, GEN_CARD_Y + 5, W, &font_small, "OUTPUT", S_LABEL, S_SHELF_LO);
+    gfx_card(CX - R - 2, CY - R - 2, 2 * R + 5, 2 * R + 5, R + 2, S_GROOVE, S_GROOVE);
+    gfx_card(CX - R, CY - R, 2 * R + 1, 2 * R + 1, R, color, on ? gfx_blend(D_GREEN, S_GROOVE, 9) : S_KEY_RIM_LO);
+    gfx_card(CX - R + 2, CY - R + 2, 2 * R - 3, 2 * R - 3, R - 2, S_KEY_HI, S_KEY_LO);
+    gfx_text(CX - 7, CY - 8, &font_icons, ICON_START_MD, on ? D_GREEN : D_MUTED, S_KEY_LO);
+    gfx_text_center(X, CY + R + 8, W, &font_large, on ? "On" : "Off", on ? D_GREEN : D_MUTED, S_SHELF_LO);
 }
 
 static void draw_gen_cards(void) {
-    enum { X = 8, Y = 26, H = 172 };
-    draw_gen_wave_card(X, Y, GEN_OUTPUT_X - X - GEN_PARAM_CHIP_GAP, H);
-    draw_gen_output_panel(GEN_OUTPUT_X, Y, GEN_OUTPUT_W, H, D_BG);
+    draw_gen_wave_card();
+    draw_gen_output_panel();
 }
 
 // Digit-by-digit editors: fixed-width digits; the place being edited sits
@@ -7403,7 +7161,7 @@ static void draw_gen_param_chip(uint16_t x, uint16_t y, uint16_t w, uint8_t para
         char digits[GEN_FREQ_EDIT_DIGITS + 1u];
         int16_t ex;
         bg = ui_chip_frame(x, y, w, D_GEN, active);
-        gfx_text((int16_t)(x + 8u), (int16_t)(y + 3u), &font_small, gen_param_labels[param], active ? D_GEN : D_MUTED, bg);
+        gfx_text((int16_t)(x + 7u), (int16_t)(y + 3u), &font_small, gen_param_labels[param], active ? D_GEN : S_LABEL, bg);
         if (param == GEN_PARAM_FREQ) {
             enum { GROUPS_OF_THREE = (1u << 0) | (1u << 3) }; // 0,000,000
             format_gen_freq_digits(digits);
@@ -7489,7 +7247,7 @@ static void ui_draw_gen_sweep_menu(void) {
     if (!gen_sweep_menu_active) {
         return;
     }
-    y = ui_list_begin("Sweep and modulation", ICON_GENERATOR_SM, D_GEN, gfx_blend(D_GEN, D_CARD, 4), 7);
+    y = ui_list_begin("Sweep and modulation", ICON_GENERATOR_SM, D_GEN, 7);
 
     ui_list_row(y, "Sweep", sweep_names[gen_sweep_mode < 3u ? gen_sweep_mode : 0u], sel == 0u, 1, D_GEN);
     y = (uint16_t)(y + UI_LIST_ROW_H);
@@ -7518,11 +7276,9 @@ static void ui_draw_gen_sweep_menu(void) {
 }
 
 static void draw_generator_immersive(void) {
-    lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, D_BG);
-    ui_draw_status_bar("Signal Generator", D_GEN);
+    ui_draw_panel_header("Signal Generator", D_GEN, "GEN");
     draw_gen_cards();
-    lcd_rect(0, Y_SOFT, LCD_WIDTH, H_SOFT, D_BG);
-    draw_gen_param_row(GEN_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
+    draw_gen_param_row(GEN_PARAM_ROW_X, UI_KEY_Y);
     ui_draw_gen_sweep_menu();
 }
 
@@ -7535,54 +7291,46 @@ typedef struct {
     const char *title;
     const char *subtitle;
     uint16_t accent;
-    uint16_t tint;
 } menu_card_t;
 
 static const menu_card_t menu_cards[4] = {
-    {ICON_MULTIMETER_MD, "Multimeter", "Volts, ohms, current", RGB565(90, 200, 250), RGB565(31, 58, 73)},
-    {ICON_SCOPE_MD, "Oscilloscope", "2 channels, FFT, math", RGB565(52, 211, 153), RGB565(22, 56, 44)},
-    {ICON_GENERATOR_MD, "Signal Generator", "Waves, sweep, CSV", RGB565(167, 139, 250), RGB565(49, 40, 82)},
-    {ICON_SETTINGS_MD, "Settings", "Display, sound, storage", RGB565(255, 181, 71), RGB565(66, 48, 20)},
+    {ICON_MULTIMETER_MD, "Multimeter", "Volts, ohms, current", S_BLUE},
+    {ICON_SCOPE_MD, "Oscilloscope", "2 channels, FFT, math", D_SCOPE},
+    {ICON_GENERATOR_MD, "Signal Generator", "Waves, sweep, CSV", D_GEN},
+    {ICON_SETTINGS_MD, "Settings", "Display, sound, storage", D_SETTINGS},
 };
 
+// A square with an icon in the accent colour; bright while its tile is chosen.
+static void ui_draw_icon_box(int16_t x, int16_t y, uint8_t size, const char *icon, uint16_t accent, uint8_t bright) {
+    int16_t inset = (int16_t)((size - (int16_t)gfx_text_width(&font_icons, icon)) / 2);
+    uint16_t top = bright ? gfx_blend(D_TEXT, accent, 3) : gfx_blend(accent, S_GROOVE, 6);
+    uint16_t bottom = bright ? accent : gfx_blend(accent, S_GROOVE, 3);
+    gfx_card(x, y, size, size, (uint16_t)(size / 5u), bright ? D_TEXT : gfx_blend(accent, S_GROOVE, 8), bottom);
+    gfx_card((int16_t)(x + 1), (int16_t)(y + 1), (uint16_t)(size - 2u), (uint16_t)(size - 2u), (uint16_t)(size / 5u - 1u), top, bottom);
+    gfx_text((int16_t)(x + inset), (int16_t)(y + inset), &font_icons, icon, bright ? S_GROOVE : accent, bottom);
+}
+
 static void draw_mode_menu_card(uint8_t index) {
-    enum { W = 148, H = 84, GAP = 8, X0 = 8, Y0 = 30 };
+    enum { W = 146, H = 82, GAP = 4, X0 = 12, Y0 = 27 };
     const menu_card_t *card = &menu_cards[index];
     uint8_t selected = ui.menu_index == index;
-    uint16_t x = (uint16_t)(X0 + (index % 2u) * (W + GAP));
-    uint16_t y = (uint16_t)(Y0 + (index / 2u) * (H + GAP));
-    uint16_t bg = selected ? RGB565(30, 37, 48) : D_CARD;
+    int16_t x = (int16_t)(X0 + (index % 2u) * (W + GAP));
+    int16_t y = (int16_t)(Y0 + (index / 2u) * (H + GAP));
 
-    if (selected) {
-        gfx_round_rect(x, y, W, H, 14, card->accent, D_BG);
-        gfx_round_rect((uint16_t)(x + 2u), (uint16_t)(y + 2u), W - 4u, H - 4u, 12, bg, card->accent);
-    } else {
-        gfx_round_rect(x, y, W, H, 14, bg, D_BG);
-    }
-
-    // Icon tile: tinted when idle, solid accent when selected.
-    gfx_round_rect((uint16_t)(x + 12u), (uint16_t)(y + 11u), 36, 36, 10,
-                   selected ? card->accent : card->tint, bg);
-    gfx_text((int16_t)(x + 17u), (int16_t)(y + 16u), &font_icons, card->icon,
-             selected ? D_BG : card->accent, selected ? card->accent : card->tint);
-
-
-    gfx_text((int16_t)(x + 12u), (int16_t)(y + 48u), &font_medium, card->title, selected ? D_TEXT : D_SUB, bg);
-    gfx_text((int16_t)(x + 12u), (int16_t)(y + 64u), &font_small, card->subtitle, D_MUTED, bg);
+    skin_key(x, y, W, H, card->accent, selected ? SKIN_KEY_GLOW : SKIN_KEY_DARK);
+    ui_draw_icon_box((int16_t)(x + 10), (int16_t)(y + 9), 34, card->icon, card->accent, selected);
+    gfx_text((int16_t)(x + 10), (int16_t)(y + 46), &font_medium, card->title, selected ? D_TEXT : D_SUB, S_KEY_LO);
+    gfx_text((int16_t)(x + 10), (int16_t)(y + 62), &font_small, card->subtitle, S_LABEL, S_KEY_LO);
 }
 
 static void ui_draw_key_hints(uint16_t y, const char *move, const char *ok, const char *back);
 
 static void draw_mode_menu(void) {
-    enum { HINT_Y = 216 };
-
-    lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, D_BG);
-    ui_draw_status_bar("Menu", D_TEXT);
+    ui_draw_panel_header("Menu", D_TEXT, "");
     for (uint8_t i = 0; i < 4u; ++i) {
         draw_mode_menu_card(i);
     }
-
-    ui_draw_key_hints(HINT_Y, "choose", "open", 0);
+    ui_draw_key_hints(UI_KEY_Y, "choose", "open", 0);
 }
 
 static const char *startup_label(void) {
@@ -7670,15 +7418,16 @@ enum {
 // ---------------------------------------------------------------------------
 
 
-// A key cap: a small rounded chip holding an icon or a word.
-static int16_t ui_draw_keycap(int16_t x, int16_t y, const char *icon, const char *word, uint16_t under) {
+// A key cap: a small raised key holding an icon or a word.
+static int16_t ui_draw_keycap(int16_t x, int16_t y, const char *icon, const char *word) {
     uint16_t inner = icon ? gfx_text_width(&font_icons, icon) : gfx_text_width(&font_small, word);
     uint16_t w = (uint16_t)(inner + 10u);
-    gfx_round_rect((uint16_t)x, (uint16_t)y, w, 15, 5, D_TRACK, under);
+    gfx_card(x, y, w, 16, 4, S_KEY_RIM_HI, S_KEY_RIM_LO);
+    gfx_card((int16_t)(x + 1), (int16_t)(y + 1), (uint16_t)(w - 2u), 14, 3, S_KEY_HI, S_KEY_LO);
     if (icon) {
-        gfx_text((int16_t)(x + 5), (int16_t)(y + 2), &font_icons, icon, D_TEXT, D_TRACK);
+        gfx_text((int16_t)(x + 5), (int16_t)(y + 2), &font_icons, icon, D_TEXT, S_KEY_LO);
     } else {
-        gfx_text((int16_t)(x + 5), (int16_t)(y + 1), &font_small, word, D_TEXT, D_TRACK);
+        gfx_text((int16_t)(x + 5), (int16_t)(y + 1), &font_small, word, D_TEXT, S_KEY_LO);
     }
     return (int16_t)(x + (int16_t)w);
 }
@@ -7693,16 +7442,18 @@ static uint16_t ui_key_hints_width(const char *move, const char *ok, const char 
     return w;
 }
 
-// [arrows] move   [‖▶] ok   [MENU] back -- centred on the screen.
+// [arrows] move   [‖▶] ok   [MENU] back -- centred in a strip where the keys
+// of the other screens are.
 static void ui_draw_key_hints(uint16_t y, const char *move, const char *ok, const char *back) {
-    int16_t x = (int16_t)((LCD_WIDTH - ui_key_hints_width(move, ok, back)) / 2u);
-    x = ui_draw_keycap(x, (int16_t)y, ICON_MOVE_SM, 0, D_BG);
-    x = gfx_text((int16_t)(x + 5), (int16_t)(y + 1), &font_small, move, D_MUTED, D_BG);
-    x = ui_draw_keycap((int16_t)(x + 14), (int16_t)y, ICON_PLAYPAUSE_SM, 0, D_BG);
-    x = gfx_text((int16_t)(x + 5), (int16_t)(y + 1), &font_small, ok, D_MUTED, D_BG);
+    int16_t x = (int16_t)((LCD_WIDTH - ui_key_hints_width(move, ok, back)) / 2u), key_y = (int16_t)(y + 8u);
+    skin_panel(PANEL_X, (int16_t)y, PANEL_W, UI_KEY_H, 6);
+    x = ui_draw_keycap(x, key_y, ICON_MOVE_SM, 0);
+    x = gfx_text((int16_t)(x + 5), (int16_t)(key_y + 1), &font_small, move, S_LABEL, S_GLASS_LO);
+    x = ui_draw_keycap((int16_t)(x + 14), key_y, ICON_PLAYPAUSE_SM, 0);
+    x = gfx_text((int16_t)(x + 5), (int16_t)(key_y + 1), &font_small, ok, S_LABEL, S_GLASS_LO);
     if (back) {
-        x = ui_draw_keycap((int16_t)(x + 14), (int16_t)y, 0, "MENU", D_BG);
-        gfx_text((int16_t)(x + 5), (int16_t)(y + 1), &font_small, back, D_MUTED, D_BG);
+        x = ui_draw_keycap((int16_t)(x + 14), key_y, 0, "MENU");
+        gfx_text((int16_t)(x + 5), (int16_t)(key_y + 1), &font_small, back, S_LABEL, S_GLASS_LO);
     }
 }
 
@@ -7713,80 +7464,71 @@ enum {
     MODAL_H = 120,
 };
 
-// A rounded dialog: icon + title, up to two lines, an optional progress bar
-// and an optional "‖▶ confirm / MENU cancel" row.
-// Behind a dialog or menu: a 50 % checkerboard of the background below the
-// status bar keeps the context recognisable while half-covered words no longer
-// read as content, and the bottom bar (key hints, softkeys) of the screen
-// behind is blanked so it cannot contradict the dialog's own keys.
+// Behind a dialog or menu the screen steps back; its header stays readable. The
+// caller has just painted that screen, see ui_dialog_open().
 static void ui_dim_behind_overlay(void) {
-    enum { BOTTOM_BAR_H = 30 };
-
-    lcd_mark_dirty(0, DMM_STATUS_H, LCD_WIDTH, LCD_HEIGHT - DMM_STATUS_H); // lcd_pixel marks nothing
-    for (uint16_t y = DMM_STATUS_H; y < LCD_HEIGHT - BOTTOM_BAR_H; ++y) {
-        for (uint16_t x = (uint16_t)(y & 1u); x < LCD_WIDTH; x = (uint16_t)(x + 2u)) {
-            lcd_pixel((int16_t)x, (int16_t)y, D_BG);
-        }
-    }
-    lcd_rect(0, LCD_HEIGHT - BOTTOM_BAR_H, LCD_WIDTH, BOTTOM_BAR_H, D_BG);
+    gfx_fade(0, DMM_STATUS_H, LCD_WIDTH, LCD_HEIGHT - DMM_STATUS_H, S_GROOVE, 140, 170);
 }
 
-static void ui_draw_modal(const char *icon, uint16_t tone, uint16_t tint,
+// The card of a dialog: icon and title over a rule.
+static void ui_draw_dialog_card(int16_t x, int16_t y, uint16_t w, uint16_t h, const char *icon, uint16_t accent, const char *title) {
+    ui_dim_behind_overlay();
+    gfx_card((int16_t)(x - 3), (int16_t)(y - 2), (uint16_t)(w + 6u), (uint16_t)(h + 6u), 11, S_GROOVE, S_GROOVE);
+    gfx_card(x, y, w, h, 8, S_KEY_RIM_HI, S_KEY_RIM_LO);
+    gfx_card((int16_t)(x + 1), (int16_t)(y + 1), (uint16_t)(w - 2u), (uint16_t)(h - 2u), 7, S_SHELF_HI, S_SHELF_LO);
+    ui_draw_icon_box((int16_t)(x + 9), (int16_t)(y + 6), 22, icon, accent, 0);
+    gfx_text((int16_t)(x + 39), (int16_t)(y + 9), &font_medium, title, D_TEXT, S_SHELF_LO);
+    gfx_fade((int16_t)(x + 9), (int16_t)(y + 31), (uint16_t)(w - 18u), 1, S_RIM, 200, 200);
+}
+
+// A dialog: icon and title, up to two lines, an optional progress bar and an
+// optional "‖▶ confirm / MENU cancel" row.
+static void ui_draw_modal(const char *icon, uint16_t tone,
                           const char *title, const char *line1, const char *line2,
                           int16_t progress, const char *confirm, const char *cancel) {
-    enum { X = MODAL_X, Y = MODAL_Y, W = MODAL_W, H = MODAL_H };
+    enum { X = MODAL_X, Y = MODAL_Y, W = MODAL_W, H = MODAL_H, FACE = S_SHELF_LO };
 
-    ui_dim_behind_overlay();
-    gfx_round_rect(X - 4u, Y - 4u, W + 8u, H + 8u, 20, D_BG, D_BG);
-    gfx_round_rect(X, Y, W, H, 16, tone, D_BG);
-    gfx_round_rect(X + 2u, Y + 2u, W - 4u, H - 4u, 14, D_CARD, tone);
-
-    gfx_round_rect(X + 14u, Y + 14u, 30, 30, 9, tint, D_CARD);
-    gfx_text((int16_t)(X + 14 + (30 - (int16_t)gfx_text_width(&font_icons, icon)) / 2),
-             (int16_t)(Y + 14 + (30 - (int16_t)gfx_text_width(&font_icons, icon)) / 2),
-             &font_icons, icon, tone, tint);
-    gfx_text(X + 54, Y + 20, &font_medium, title, D_TEXT, D_CARD);
-
+    ui_draw_dialog_card(X, Y, W, H, icon, tone, title);
     if (line1) {
-        gfx_text(X + 16, Y + 54, &font_small, line1, D_SUB, D_CARD);
+        gfx_text(X + 12, Y + 42, &font_small, line1, D_SUB, FACE);
     }
     if (line2) {
-        gfx_text(X + 16, Y + 69, &font_small, line2, D_MUTED, D_CARD);
+        gfx_text(X + 12, Y + 58, &font_small, line2, S_LABEL, FACE);
     }
     if (progress >= 0) {
-        uint16_t len = (uint16_t)((uint32_t)(progress > 100 ? 100 : progress) * (W - 32u) / 100u);
-        gfx_round_rect(X + 16u, Y + 90u, W - 32u, 6, 3, D_TRACK, D_CARD);
-        if (len) {
-            gfx_round_rect(X + 16u, Y + 90u, len, 6, len < 6u ? 0u : 3u, tone, D_TRACK);
-        }
+        enum { TRACK_W = W - 24 };
+        uint16_t len = (uint16_t)((uint32_t)(progress > 100 ? 100 : progress) * (TRACK_W - 4u) / 100u);
+        gfx_card(X + 12, Y + 88, TRACK_W, 10, 4, S_RIM, S_KEY_LO);
+        gfx_card(X + 13, Y + 89, TRACK_W - 2, 8, 3, S_GROOVE, S_GLASS_LO);
+        if (len) lcd_rect(X + 14, Y + 91, len, 4, tone);
     }
     if (confirm) {
-        int16_t x = X + 16;
-        x = ui_draw_keycap(x, Y + 92, ICON_PLAYPAUSE_SM, 0, D_CARD);
-        x = gfx_text((int16_t)(x + 5), Y + 93, &font_small, confirm, D_SUB, D_CARD);
+        int16_t x = ui_draw_keycap(X + 12, Y + 92, ICON_PLAYPAUSE_SM, 0);
+        x = gfx_text((int16_t)(x + 5), Y + 93, &font_small, confirm, tone, FACE);
         if (cancel) {
-            x = ui_draw_keycap((int16_t)(x + 14), Y + 92, 0, "MENU", D_CARD);
-            gfx_text((int16_t)(x + 5), Y + 93, &font_small, cancel, D_SUB, D_CARD);
+            x = ui_draw_keycap((int16_t)(x + 14), Y + 92, 0, "MENU");
+            gfx_text((int16_t)(x + 5), Y + 93, &font_small, cancel, D_SUB, FACE);
         }
     }
 }
 
 static void draw_scope_calibration_overlay(void) {
-    int16_t right = MODAL_X + MODAL_W - 14;
+    int16_t right = 0;
 
     if (!scope_auto_zero_active && !scope_cal.result_ms) {
         return;
     }
-    ui_draw_modal(ICON_SCOPE_MD, D_SCOPE, gfx_blend(D_SCOPE, D_CARD, 4), "Baseline calibration",
+    ui_draw_modal(ICON_SCOPE_MD, D_SCOPE, "Baseline calibration",
                   scope_auto_zero_active ? "Ground inputs. MENU cancels." :
                   scope_cal.failed ? "Not saved. Check input ground." : "Baseline saved.", 0,
                   scope_auto_zero_active ? (int16_t)(scope_cal.range * 100u / SETTINGS_SCOPE_RANGE_COUNT) : -1,
                   0, 0);
     if (scope_auto_zero_mask & 0x02u) {
-        dmm_draw_pill(right, MODAL_Y + 53, "CH2", gfx_blend(C_CH2, D_CARD, 4), C_CH2, D_CARD, &right);
+        right = (int16_t)(gfx_text_width(&font_small, "CH2"));
+        gfx_text_right(MODAL_X + MODAL_W - 12, MODAL_Y + 10, &font_small, "CH2", C_CH2, S_SHELF_LO);
     }
     if (scope_auto_zero_mask & 0x01u) {
-        dmm_draw_pill(right, MODAL_Y + 53, "CH1", gfx_blend(C_CH1, D_CARD, 4), C_CH1, D_CARD, &right);
+        gfx_text_right((int16_t)(MODAL_X + MODAL_W - 12 - (right ? right + 8 : 0)), MODAL_Y + 10, &font_small, "CH1", C_CH1, S_SHELF_LO);
     }
 }
 
@@ -7807,7 +7549,7 @@ static void draw_fw_update_overlay(uint16_t bg) {
     ui_text_copy(line, bytes, sizeof(line));
     ui_text_append(line, " KB received", sizeof(line));
     ui_draw_modal(error ? ICON_ERROR_MD : ICON_EXPORT_MD,
-                  error ? D_RED : D_ACCENT, error ? D_RED_TINT : D_ACCENT_TINT,
+                  error ? D_RED : S_BLUE,
                   "Firmware update", fw_update_status_text(&status), line, -1, 0, 0);
 }
 
@@ -7815,8 +7557,7 @@ static void draw_screenshot_overlay(uint16_t bg) {
     const char *line1 = "Saving to USB drive";
     const char *line2 = 0;
     const char *icon = ICON_EXPORT_MD;
-    uint16_t tone = D_ACCENT;
-    uint16_t tint = D_ACCENT_TINT;
+    uint16_t tone = S_BLUE;
 
     (void)bg;
     if (!ui.screenshot_overlay_ms) {
@@ -7826,11 +7567,9 @@ static void draw_screenshot_overlay(uint16_t bg) {
         line1 = "Saved to USB drive";
         icon = ICON_OK_MD;
         tone = D_GREEN;
-        tint = D_GREEN_TINT;
     } else if (ui.screenshot_state != SCREENSHOT_STATE_SAVING) {
         icon = ICON_ERROR_MD;
         tone = D_RED;
-        tint = D_RED_TINT;
         line1 = "Save error";
         if (ui.screenshot_reason == SCREENSHOT_SAVE_FULL) {
             line1 = "Drive full";
@@ -7845,7 +7584,7 @@ static void draw_screenshot_overlay(uint16_t bg) {
             line1 = "No USB drive";
         }
     }
-    ui_draw_modal(icon, tone, tint, "Screenshot", line1, line2, -1, 0, 0);
+    ui_draw_modal(icon, tone, "Screenshot", line1, line2, -1, 0, 0);
 }
 
 static void draw_boot_export_overlay(void) {
@@ -7858,19 +7597,19 @@ static void draw_boot_export_overlay(void) {
         return;
     }
     if (ui.boot_export_state == BOOT_EXPORT_UI_CONFIRM) {
-        ui_draw_modal(ICON_EXPORT_MD, D_SETTINGS, D_SETTINGS_TINT, "Export bootloader",
+        ui_draw_modal(ICON_EXPORT_MD, D_SETTINGS, "Export bootloader",
                       "Eject the USB drive on the PC first.", "Replaces any existing backup.",
                       -1, "Export", "Cancel");
     } else if (ui.boot_export_state == BOOT_EXPORT_UI_SAVING) {
         char line[40];
         scope_format_u32(line, ui.boot_export_percent);
         ui_text_append(line, "% - reading and verifying", sizeof(line));
-        ui_draw_modal(ICON_EXPORT_MD, D_SETTINGS, D_SETTINGS_TINT, "Export bootloader",
+        ui_draw_modal(ICON_EXPORT_MD, D_SETTINGS, "Export bootloader",
                       line, 0, ui.boot_export_percent, 0, 0);
     } else {
         uint8_t result = ui.boot_export_result;
         uint8_t error = result != BOOT_EXPORT_OK;
-        ui_draw_modal(error ? ICON_ERROR_MD : ICON_OK_MD, error ? D_RED : D_GREEN, error ? D_RED_TINT : D_GREEN_TINT,
+        ui_draw_modal(error ? ICON_ERROR_MD : ICON_OK_MD, error ? D_RED : D_GREEN,
                       "Export bootloader",
                       errors[result <= BOOT_EXPORT_VERIFY_ERROR ? result : BOOT_EXPORT_STORAGE_ERROR],
                       error ? 0 : BOOTLOADER_FILE_NAME, -1, 0, 0);
@@ -7886,7 +7625,7 @@ static void draw_settings_reset_overlay(void) {
     }
     uint8_t held = hold_confirm_percent(&reset_hold, RESET_HOLD_MS);
 
-    ui_draw_modal(ICON_RESET_MD, D_RED, D_RED_TINT, "Factory reset",
+    ui_draw_modal(ICON_RESET_MD, D_RED, "Factory reset",
                   "All settings and calibration will be lost.", "Screenshots and captures are kept.",
                   held ? (int16_t)held : -1, held ? 0 : "Hold 2 s to reset", "Cancel");
 }
@@ -7937,24 +7676,13 @@ static void settings_display_value(uint8_t row, char out[16]) {
 static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
     char value[16];
     uint8_t selected = ui.settings_row == row;
-    uint8_t danger = row == SETTINGS_ROW_RESET;
-    uint16_t accent = danger ? D_RED : D_SETTINGS;
-    uint16_t tint = danger ? D_RED_TINT : D_SETTINGS_TINT;
-    uint16_t bg = selected ? RGB565(30, 37, 48) : D_CARD;
+    uint16_t accent = row == SETTINGS_ROW_RESET ? D_RED : D_SETTINGS;
 
-    if (selected) {
-        gfx_round_rect(x, y, w, h, 12, accent, D_BG);
-        gfx_round_rect((uint16_t)(x + 2u), (uint16_t)(y + 2u), (uint16_t)(w - 4u), (uint16_t)(h - 4u), 10, bg, accent);
-    } else {
-        gfx_round_rect(x, y, w, h, 12, bg, D_BG);
-    }
-    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + 9u), 24, 24, 7, selected ? accent : tint, bg);
-    gfx_text((int16_t)(x + 13u), (int16_t)(y + 13u), &font_icons, settings_tile_icons[row],
-             selected ? D_BG : accent, selected ? accent : tint);
-    gfx_text((int16_t)(x + 39u), (int16_t)(y + 14u), &font_small, settings_tile_labels[row], D_MUTED, bg);
-
+    skin_key((int16_t)x, (int16_t)y, w, h, accent, selected ? SKIN_KEY_GLOW : SKIN_KEY_DARK);
+    ui_draw_icon_box((int16_t)(x + 7u), (int16_t)(y + 7u), 22, settings_tile_icons[row], accent, selected);
+    gfx_text((int16_t)(x + 35u), (int16_t)(y + 11u), &font_small, settings_tile_labels[row], selected ? accent : S_LABEL, S_KEY_LO);
     settings_display_value(row, value);
-    gfx_text((int16_t)(x + 10u), (int16_t)(y + 35u), &font_medium, value, selected ? accent : D_TEXT, bg);
+    gfx_text((int16_t)(x + 8u), (int16_t)(y + 31u), &font_medium, value, D_TEXT, S_KEY_LO);
 
     // Level rows get a step meter beside the value: one bar per level above
     // the lowest setting for beep (OFF has none), one per setting for
@@ -7965,7 +7693,7 @@ static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, 
         for (uint8_t i = 0; i < bars; ++i) {
             uint16_t bx = (uint16_t)(x + w - 12u - (uint16_t)(bars - 1u - i) * 6u - 4u);
             uint16_t bh = (uint16_t)(4u + i * 2u);
-            gfx_round_rect(bx, (uint16_t)(y + 48u - bh), 4, bh, 1, i < level ? accent : D_TRACK, bg);
+            lcd_rect(bx, (uint16_t)(y + 44u - bh), 4, bh, i < level ? accent : S_GROOVE);
         }
     }
 }
@@ -7974,23 +7702,20 @@ static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, 
 // space as two label-over-value columns on the right. The voltage is there to
 // check the battery reading (a full Li-ion cell reads about 4.20 V).
 static void draw_settings_info(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    enum { FACE = S_SHELF_LO };
     char storage[20];
     char volts[12];
     uint16_t tw;
-    int16_t right = (int16_t)(x + w - 12u);
+    int16_t right = (int16_t)(x + w - 10u);
     int16_t tx;
 
-    gfx_round_rect(x, y, w, h, 12, D_CARD, D_BG);
-    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + (h - 24u) / 2u), 24, 24, 7, D_TRACK, D_CARD);
-    gfx_text((int16_t)(x + 13u), (int16_t)(y + (h - 24u) / 2u + 4u), &font_icons, ICON_INFO_MD, D_SUB, D_TRACK);
-    tx = gfx_text((int16_t)(x + 42u), (int16_t)(y + 8u), &font_small, "Firmware", D_MUTED, D_CARD);
-    {
-        int16_t left;
-        uint16_t pw = (uint16_t)(gfx_text_width(&font_small, hardware_revision_text()) + 12u);
-        dmm_draw_pill((int16_t)(tx + 6 + (int16_t)pw), (uint16_t)(y + 7u), hardware_revision_text(),
-                      D_SETTINGS_TINT, D_SETTINGS, D_CARD, &left);
-    }
-    gfx_text((int16_t)(x + 42u), (int16_t)(y + 21u), &font_medium, FIRMWARE_VERSION_TEXT, D_TEXT, D_CARD);
+    gfx_card((int16_t)x, (int16_t)y, w, h, 6, S_RIM, S_KEY_LO);
+    gfx_card((int16_t)(x + 1u), (int16_t)(y + 1u), (uint16_t)(w - 2u), (uint16_t)(h - 2u), 5, S_SHELF_HI, S_SHELF_LO);
+    ui_draw_icon_box((int16_t)(x + 8u), (int16_t)(y + (h - 24u) / 2u), 24, ICON_INFO_MD, S_TITLE, 0);
+    y = (uint16_t)(y + h / 2u - 17u);
+    tx = gfx_text((int16_t)(x + 40u), (int16_t)y, &font_small, "Firmware", S_LABEL, FACE);
+    gfx_text((int16_t)(tx + 7), (int16_t)y, &font_small, hardware_revision_text(), D_SETTINGS, FACE);
+    gfx_text((int16_t)(x + 40u), (int16_t)(y + 15u), &font_medium, FIRMWARE_VERSION_TEXT, D_TEXT, FACE);
 
     const char *right_label = "USB drive";
     if (!ui.storage_known || !ui.storage_total_kb) {
@@ -8004,27 +7729,27 @@ static void draw_settings_info(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
         ui_text_append(storage, number, sizeof(storage));
         ui_text_append(storage, " MB free", sizeof(storage));
     }
-    gfx_text_right(right, (int16_t)(y + 21u), &font_small, storage, D_SUB, D_CARD);
-    gfx_text_right(right, (int16_t)(y + 8u), &font_small, right_label, D_MUTED, D_CARD);
+    gfx_text_right(right, (int16_t)(y + 17u), &font_small, storage, D_SUB, FACE);
+    gfx_text_right(right, (int16_t)y, &font_small, right_label, S_LABEL, FACE);
 
     format_millivolts(battery_millivolts(), volts);
     tw = gfx_text_width(&font_small, storage);
     if (tw < gfx_text_width(&font_small, right_label)) tw = gfx_text_width(&font_small, right_label);
     right = (int16_t)(right - (int16_t)tw - 12);
-    gfx_text_right(right, (int16_t)(y + 21u), &font_small, volts, D_SUB, D_CARD);
-    gfx_text_right(right, (int16_t)(y + 8u), &font_small, "Battery", D_MUTED, D_CARD);
+    gfx_text_right(right, (int16_t)(y + 17u), &font_small, volts, D_SUB, FACE);
+    gfx_text_right(right, (int16_t)y, &font_small, "Battery", S_LABEL, FACE);
 }
 
 static void draw_settings_menu(void) {
-    lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, D_BG);
-    ui_draw_status_bar("Settings", D_SETTINGS);
+    enum { X = 12, Y = 27, W = 96, H = 50, GAP = 4 };
+    ui_draw_panel_header("Settings", D_SETTINGS, "");
     for (uint8_t row = 0; row < SETTINGS_ROW_INFO; ++row) {
         uint8_t col = (uint8_t)(row % SETTINGS_GRID_COLUMNS);
         uint8_t line = (uint8_t)(row / SETTINGS_GRID_COLUMNS);
-        draw_settings_tile(row, (uint16_t)(8u + col * 103u), (uint16_t)(28u + line * 60u), 98, 54);
+        draw_settings_tile(row, (uint16_t)(X + col * (W + GAP)), (uint16_t)(Y + line * (H + GAP)), W, H);
     }
-    draw_settings_info(8, 148, 304, 50);
-    ui_draw_key_hints(214, "move",
+    draw_settings_info(X, Y + 2 * (H + GAP), 3 * W + 2 * GAP, 60);
+    ui_draw_key_hints(UI_KEY_Y, "move",
                       ui.settings_row >= SETTINGS_BOOT_EXPORT_ROW ? "open" : "change", "back");
 }
 
@@ -8069,7 +7794,7 @@ static void ui_draw_mode_screen(void) {
     } else if (ui.mode == UI_MODE_GEN) {
         draw_generator_immersive();
     } else {
-        draw_dmm(&dmm_readouts[dmm_painted_slot]);
+        draw_dmm();
     }
 }
 
@@ -8090,8 +7815,7 @@ static void ui_draw_local_change_scene(void) {
         return;
     }
 
-    draw_dmm_immersive_panel(&dmm_readouts[dmm_painted_slot]);
-    draw_dmm_softkeys();
+    draw_dmm();
 }
 
 static uint8_t dmm_prepare_render(ui_render_job_t job) {
@@ -8120,15 +7844,9 @@ static uint8_t dmm_prepare_render(ui_render_job_t job) {
                  next->bar.length != prev->bar.length || next->bar.negative != prev->bar.negative)) {
                 dmm_damage |= DMM_DRAW_BAR;
             }
+            if (next->kind != prev->kind) dmm_damage |= DMM_DRAW_CARD;
             for (uint8_t i = 0; i < 3u; ++i) {
-                if (ui_text_equal(next->stats[i], prev->stats[i])) continue;
-                if (gfx_text_width(&font_medium, next->stats[i]) >= DMM_STAT_WIDTH - 9u ||
-                    gfx_text_width(&font_medium, prev->stats[i]) >= DMM_STAT_WIDTH - 9u) {
-                    dmm_damage = 0; // A long number can extend past its card.
-                    dmm_painted_slot = slot;
-                    return 1;
-                }
-                dmm_damage |= DMM_DRAW_STAT << i;
+                if (!ui_text_equal(next->stats[i], prev->stats[i])) dmm_damage |= DMM_DRAW_STAT << i;
             }
             if (!dmm_damage) return 0;
         }
@@ -8138,53 +7856,33 @@ static uint8_t dmm_prepare_render(ui_render_job_t job) {
     return 1;
 }
 
-static void dmm_redraw_card(void *ctx) {
-    lcd_rect(0, DMM_CARD_Y, LCD_WIDTH, DMM_CARD_H, D_BG);
-    dmm_draw_reading_card(&dmm_readouts[dmm_painted_slot], *(const uint8_t *)ctx);
+static void ui_draw_scene(void *ctx) {
+    (void)ctx;
+    ui_draw_mode_screen();
 }
 
-static void dmm_redraw_stat(void *ctx) {
-    uint8_t i = *(const uint8_t *)ctx;
-    dmm_draw_stat(i, dmm_readouts[dmm_painted_slot].stats[i]);
-}
-
+// The changed parts of the reading, each cut out of the whole scene so that
+// gradients, light and neighbours stay exactly as a full redraw leaves them.
 static void ui_draw_dmm_reading_scene(void) {
-    if (ui.mode != UI_MODE_DMM) {
-        ui_draw_mode_content_scene();
+    enum { LEFT = PANEL_X + 1, RIGHT = PANEL_X + PANEL_W - 2 };
+    if (ui.mode != UI_MODE_DMM || !dmm_damage) {
+        ui_draw_mode_screen();
         return;
     }
-
-    if (!dmm_damage) {
-        draw_dmm_immersive_panel(&dmm_readouts[dmm_painted_slot]);
-        return;
-    }
-
-    // Each band is clipped to its own rows so rounded corners and old text
-    // are restored without sending any of the unchanged pixels elsewhere.
-    static const uint8_t y[] = {DMM_CARD_Y, DMM_VALUE_Y, DMM_BAR_Y - 3u, DMM_CARD_Y + DMM_CARD_H};
+    if (dmm_damage & DMM_DRAW_HEADER) lcd_region(LEFT, PANEL_Y + 1, RIGHT, DMM_STATUS_H - 1, ui_draw_scene, 0);
+    if (dmm_damage & (DMM_DRAW_HEADER | DMM_DRAW_VALUE)) lcd_region(LEFT, DMM_STATUS_H, RIGHT, DMM_BAR_TOP - 1, ui_draw_scene, 0);
+    if (dmm_damage & DMM_DRAW_BAR) lcd_region(LEFT, DMM_BAR_TOP, RIGHT, DMM_STATS_Y - 1, ui_draw_scene, 0);
     for (uint8_t i = 0; i < 3u; ++i) {
-        uint8_t part = DMM_DRAW_HEADER << i;
-        if (dmm_damage & part) lcd_region(0, y[i], LCD_WIDTH - 1u, y[i + 1u] - 1u, dmm_redraw_card, &part);
+        uint16_t x = (uint16_t)(DMM_IN_X - 2 + i * DMM_STAT_STEP);
         if (dmm_damage & (DMM_DRAW_STAT << i)) {
-            uint16_t x = DMM_X + i * DMM_STAT_STEP;
-            lcd_region(x, DMM_STATS_Y, x + DMM_STAT_WIDTH - 1u, DMM_STATS_Y + DMM_STATS_H - 1u,
-                       dmm_redraw_stat, &i);
+            lcd_region(x, DMM_STATS_Y, x + DMM_STAT_STEP - 13u, DMM_STATS_Y + DMM_STATS_H - 1u, ui_draw_scene, 0);
         }
     }
 }
 
+// Only the header changes with the battery, USB and the generator's output.
 static void ui_draw_battery_status_scene(void) {
-    if (ui.overlay == UI_OVERLAY_MODE_MENU) {
-        ui_draw_status_bar("Menu", D_TEXT);
-    } else if (ui.overlay == UI_OVERLAY_SETTINGS) {
-        ui_draw_status_bar("Settings", D_SETTINGS);
-    } else if (ui.mode == UI_MODE_DMM && ui.overlay == UI_OVERLAY_NONE) {
-        dmm_draw_status_bar();
-    } else if (ui.mode == UI_MODE_SCOPE) {
-        ui_draw_status_bar(scope_title(), D_SCOPE);
-    } else {
-        ui_draw_status_bar("Signal Generator", D_GEN);
-    }
+    lcd_region(0, 0, LCD_WIDTH - 1u, DMM_STATUS_H - 1u, ui_draw_scene, 0);
 }
 
 static void ui_draw_scope_frame_scene(void) {
@@ -8195,12 +7893,14 @@ static void ui_draw_scope_frame_scene(void) {
     }
 }
 
+// Shaded surfaces cannot be painted over themselves, so a part of the
+// generator is also cut out of its whole screen.
 static void ui_draw_gen_params_scene(void) {
     if (ui.mode != UI_MODE_GEN) {
         ui_draw_local_change_scene();
         return;
     }
-    draw_gen_param_row(GEN_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
+    lcd_region(0, PANEL_Y + DMM_PANEL_H + 1, LCD_WIDTH - 1u, LCD_HEIGHT - 1u, ui_draw_scene, 0);
 }
 
 static void ui_draw_gen_preview_params_scene(void) {
@@ -8208,8 +7908,7 @@ static void ui_draw_gen_preview_params_scene(void) {
         ui_draw_local_change_scene();
         return;
     }
-    draw_gen_cards();
-    draw_gen_param_row(GEN_PARAM_ROW_X, (uint16_t)(Y_SOFT + 4u));
+    lcd_region(0, GEN_CARD_Y, LCD_WIDTH - 1u, LCD_HEIGHT - 1u, ui_draw_scene, 0);
 }
 
 static void ui_render_dispatch(void *ctx) {
@@ -8278,7 +7977,18 @@ static uint8_t scope_can_reuse_scene(void) {
            (status.state == FW_UPDATE_STATE_ERROR && !ui_fw_update_error_ms);
 }
 
+// Dialogs and lists dim what is behind them, which only works on a fresh
+// picture: while one is open every render repaints the whole screen.
+static uint8_t ui_dialog_open(void) {
+    fw_update_status_t status;
+    fw_update_status(&status);
+    return ui.screenshot_overlay_ms || scope_auto_zero_active || scope_cal.result_ms ||
+           ui_math_menu_visible || gen_sweep_menu_active ||
+           (status.state != FW_UPDATE_STATE_IDLE && (status.state != FW_UPDATE_STATE_ERROR || ui_fw_update_error_ms));
+}
+
 static void ui_render_job(ui_render_job_t job) {
+    if (ui_dialog_open()) job = UI_RENDER_FULL;
     if (!dmm_prepare_render(job)) return;
     uint32_t start = load_counter_read();
     current_render_job = job;
@@ -11116,6 +10826,9 @@ static uint8_t ui_handle_keys_math_menu(uint32_t events) {
                     scope_hide_traces = (uint8_t)((scope_hide_traces + step + 4) % 4);
                 }
                 break;
+            case MENU_ITEM_BACKGROUND:
+                ui_settings.scope_grid = (uint8_t)((ui_settings.scope_grid + step + SCOPE_GRID_COUNT) % SCOPE_GRID_COUNT);
+                break;
 #if LEGACY_RING_TRIGGER
             case MENU_ITEM_ACQUISITION:
                 if (!scope_frame_held()) scope_peak_requested ^= 1u;
@@ -11695,10 +11408,10 @@ static void scope_stream_telemetry(uint32_t elapsed_ms) {
 
     // 2. Waveforms
     static const char hex_digits[] = "0123456789ABCDEF";
-    // The 300-point trace is a viewport, not the acquisition buffer. In
-    // triggered zoom, match the LCD's fractional origin on both channels.
-    // Cost: 610 bytes per channel per frame, ~19 kB/s with both channels at
-    // 15 frames/s -- about a third of what USB CDC carries.
+    // The trace, 25 points a division, is a viewport and not the acquisition
+    // buffer. In triggered zoom, match the LCD's fractional origin on both
+    // channels. Cost: 510 bytes per channel per frame, ~16 kB/s with both
+    // channels at 15 frames/s -- about a quarter of what USB CDC carries.
     enum { SCOPE_STREAM_POINTS = SCOPE_VISIBLE_SAMPLE_COUNT };
     static char wave_buf[8 + SCOPE_STREAM_POINTS * 2 + 3];
     uint8_t slow_roll = scope_slow_roll_active();

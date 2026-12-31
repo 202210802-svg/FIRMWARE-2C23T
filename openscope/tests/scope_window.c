@@ -45,7 +45,7 @@ static void test_sine_seam(void) {
     assert(scope_trigger_crossed(scope_capture_samples[100u],
                                  scope_capture_samples[102u]));
     assert(scope_find_trigger_offset(scope_capture_samples, &offset));
-    assert(offset == (HW_TARGET_HW40 ? 151u : 181u));
+    assert(offset == (HW_TARGET_HW40 ? 176u : 201u));
     scope_trigger_locked = 1;
     scope_trigger_offset = offset;
     assert(scope_capture_window_start() == offset);
@@ -113,13 +113,17 @@ static void test_subsample_alignment(void) {
                         // interpolate adjacent pairs outside the raw gate.
                         scope_measure_gate = MEAS_SCREEN;
                         scope_signal_t screen = scope_gated_signal(source);
-                        assert(screen.start == w.start + 1 && screen.count == w.count);
+                        assert(screen.start == w.start + !!w.phase && screen.count == w.count + !w.phase);
                         scope_measure_gate = MEAS_CURSORS;
                         scope_cursor_x[0] = 170;
                         scope_cursor_x[1] = 85;
                         scope_signal_t middle = scope_gated_signal(source);
-                        assert(middle.start == w.start + w.count/3 + 1);
-                        assert(middle.count == w.count/3);
+                        // The samples between one and two thirds of the screen.
+                        unsigned third = 3 * SCOPE_PHASE_ONE, span = w.count * SCOPE_PHASE_ONE;
+                        unsigned first = (span + 3u * w.phase + third - 1u) / third;
+                        unsigned last = (2u * span + 3u * w.phase) / third;
+                        assert(middle.start == w.start + first);
+                        assert(middle.count == last - first + 1u);
                         scope_measure_gate = MEAS_RECORD;
                     }
                 }
@@ -154,7 +158,7 @@ static void test_incomplete_trigger_windows(void) {
     scope_auto_sweep_arm(0);
     assert(!scope_trigger_accepts_capture(0, 0));
     assert(scope_trigger_accepts_capture(0, SCOPE_AUTO_SWEEP_CYCLES));
-    assert(scope_capture_window_start() == (HW_TARGET_HW40 ? 874u : 904u));
+    assert(scope_capture_window_start() == (HW_TARGET_HW40 ? 899u : 924u));
     ui.scope_trigger_mode = SCOPE_TRIGGER_NORMAL;
     assert(!scope_trigger_accepts_capture(0, UINT32_MAX));
     ui.scope_trigger_mode = SCOPE_TRIGGER_SINGLE;
@@ -315,7 +319,7 @@ int main(void) {
     setup();
     ui.scope_timebase = 0;
     scope_plot_window_t w = scope_plot_window();
-    assert(w.count == (HW_TARGET_HW40 ? 30u : 24u) && w.zoom);
+    assert(w.count == (HW_TARGET_HW40 ? 25u : 20u) && w.zoom);
     scope_samples[2u * w.start] = 40;
     scope_samples[2u * (w.start + 1u)] = 200;
     assert(scope_plot_raw(w, 5, 0, w.count * 10u, 1) == 120);

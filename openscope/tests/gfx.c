@@ -33,6 +33,13 @@ void lcd_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
     }
 }
 
+uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1) {
+    if (collecting || y < 0 || y >= (int16_t)LCD_HEIGHT) return 0;
+    if (*x0 < 0) *x0 = 0;
+    if (*x1 >= (int16_t)LCD_WIDTH) *x1 = LCD_WIDTH - 1;
+    return *x0 <= *x1 ? &output[(uint32_t)y * LCD_WIDTH + (uint16_t)*x0] : 0;
+}
+
 static void clear(void) {
     for (unsigned i = 0; i < LCD_WIDTH * LCD_HEIGHT; ++i) pixels[i] = expected[i] = 0x0841;
     output = pixels;

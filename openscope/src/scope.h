@@ -19,7 +19,7 @@ typedef struct {
 #if LEGACY_RING_TRIGGER
     uint8_t mono;
 #endif
-    uint16_t points; // Target across 12 divisions. Zero keeps the fixed timing (e.g. calibration).
+    uint16_t points; // Target across the screen. Zero keeps the fixed timing (e.g. calibration).
 } scope_sampling_t;
 
 static inline uint8_t scope_dense_capture(uint32_t unit_ns) {

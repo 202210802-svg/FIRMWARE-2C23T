@@ -13,8 +13,8 @@ enum {
     C_TEXT = RGB565(250, 252, 255),
     C_MUTED = RGB565(148, 163, 184),
     C_WARN = RGB565(244, 63, 94),
-    C_CH1 = RGB565(250, 204, 21),
-    C_CH2 = RGB565(0, 242, 254),
+    C_CH1 = RGB565(247, 188, 64),
+    C_CH2 = RGB565(64, 192, 224),
     C_DMM = RGB565(52, 211, 153),
     C_SCOPE = RGB565(56, 189, 248),
     C_GEN = RGB565(192, 132, 252),
@@ -48,6 +48,27 @@ enum {
     D_SETTINGS = RGB565(255, 181, 71),
     D_SETTINGS_TINT = RGB565(66, 48, 20),
     D_RED_TINT = RGB565(74, 24, 32),
+    // The instrument look (ui_skin.c): a graphite body, dark glass panels set
+    // into it and raised keys with a light along the top edge.
+    S_BODY_HI = RGB565(48, 53, 60),
+    S_BODY_LO = RGB565(28, 31, 36),
+    S_GROOVE = RGB565(6, 8, 10),
+    S_RIM = RGB565(58, 68, 80),
+    S_GLASS_HI = RGB565(20, 28, 38),
+    S_GLASS_LO = RGB565(9, 13, 18),
+    S_SHELF_HI = RGB565(26, 33, 41),
+    S_SHELF_LO = RGB565(18, 23, 30),
+    S_KEY_RIM_HI = RGB565(92, 99, 109),
+    S_KEY_RIM_LO = RGB565(42, 46, 52),
+    S_KEY_HI = RGB565(60, 65, 73),
+    S_KEY_LO = RGB565(34, 38, 44),
+    S_TITLE = RGB565(160, 170, 182),
+    S_LABEL = RGB565(148, 158, 171),
+    S_TRIGGER = RGB565(248, 148, 44),
+    S_OHM = RGB565(36, 232, 152),
+    S_BLUE = RGB565(76, 196, 255),
+    S_DIODE = RGB565(196, 150, 255),
+    S_AMP = RGB565(255, 160, 72),
 };
 
 #endif

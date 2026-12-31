@@ -98,6 +98,7 @@ static void settings_defaults(settings_state_t *settings, uint8_t bias_source) {
     settings->scope_trigger_edge = 0;
     settings->scope_trigger_level = 128;
     settings->scope_afterglow = 0;
+    settings->scope_grid = 0;
     settings->scope_active_ch = 1;
     settings->scope_measure_param = 0;
     settings->scope_measure_visible = 1;
@@ -153,6 +154,7 @@ static void settings_copy(settings_state_t *dst, const settings_state_t *src) {
     dst->scope_trigger_edge = src->scope_trigger_edge;
     dst->scope_trigger_level = src->scope_trigger_level;
     dst->scope_afterglow = src->scope_afterglow;
+    dst->scope_grid = src->scope_grid;
     dst->scope_active_ch = src->scope_active_ch;
     dst->scope_measure_param = src->scope_measure_param;
     dst->scope_measure_visible = src->scope_measure_visible;
@@ -216,6 +218,7 @@ static uint8_t settings_equal(const settings_state_t *a, const settings_state_t 
         a->scope_trigger_edge != b->scope_trigger_edge ||
         a->scope_trigger_level != b->scope_trigger_level ||
         a->scope_afterglow != b->scope_afterglow ||
+        a->scope_grid != b->scope_grid ||
         a->scope_active_ch != b->scope_active_ch ||
         a->scope_measure_param != b->scope_measure_param ||
         a->scope_measure_visible != b->scope_measure_visible ||
@@ -310,6 +313,7 @@ static void settings_clamp(settings_state_t *settings) {
         settings->scope_trigger_level = 243;
     }
     settings->scope_afterglow = settings->scope_afterglow ? 1u : 0u;
+    if (settings->scope_grid >= SETTINGS_SCOPE_GRID_COUNT) settings->scope_grid = 0;
     if (settings->scope_active_ch < 1u || settings->scope_active_ch > 2u) {
         settings->scope_active_ch = 1;
     }
@@ -594,6 +598,7 @@ static uint8_t settings_state_record_valid(uint32_t record, settings_state_t *se
         settings->scope_h_value_pos = settings_decode_pos((uint8_t)payload);
         settings->scope_h_value_timebase = (uint8_t)((payload >> 8) & 0x1Fu);
         settings->siggen_freq_unit |= (uint8_t)((payload >> 12) & 0x02u);
+        settings->scope_grid = (uint8_t)(payload >> 14); // zero in journals of older versions
     } else if (type == SETTINGS_STATE_MATH_MENU) {
         settings->scope_math_mode     = (uint8_t)(payload & 0x01u);
         settings->scope_math_op       = (uint8_t)((payload >> 1) & 0x03u);
@@ -704,7 +709,8 @@ static uint32_t *settings_encode_records(uint32_t *out, const settings_state_t *
 
     payload = (uint16_t)((settings_encode_pos(settings->scope_h_value_pos) & 0xFFu) |
                          ((settings->scope_h_value_timebase & 0x1Fu) << 8) |
-                         ((settings->siggen_freq_unit & 0x02u) << 12));
+                         ((settings->siggen_freq_unit & 0x02u) << 12) |
+                         ((settings->scope_grid & 0x03u) << 14));
     *out++ = settings_state_record(SETTINGS_STATE_SCOPE_POS, payload);
 
     payload = (uint16_t)((settings->scope_math_mode & 0x01u) |

@@ -26,7 +26,8 @@ scope_strip_t scope_strip_layout(uint8_t cells) {
 
 uint8_t scope_strip_height(uint8_t cells) {
     scope_strip_t s = scope_strip_layout(cells);
-    return (uint8_t)(s.rows * s.row_h);
+    if (!s.rows) return 0;
+    return (uint8_t)((s.rows * s.row_h + SCOPE_STRIP_PAD + SCOPE_STRIP_UNIT - 1u) / SCOPE_STRIP_UNIT * SCOPE_STRIP_UNIT);
 }
 
 uint8_t scope_strip_shorten(char *value) {

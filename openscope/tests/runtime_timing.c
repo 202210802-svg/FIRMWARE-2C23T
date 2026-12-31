@@ -34,7 +34,7 @@ void board_idle_wait(void) {
 static void test_roll_fifo(void) {
     scope_roll_point_t point;
     assert(!scope_hw_slow_take(&point) && !locks);
-    scope_slow_write_index = 299;
+    scope_slow_write_index = SCOPE_SLOW_ROLL_MAX_POINTS - 1;
     scope_slow_enqueue(12, 34, 0x25);
     scope_slow_enqueue(56, 78, 0x38);
     masked = 1;
@@ -44,9 +44,9 @@ static void test_roll_fifo(void) {
     assert(scope_hw_slow_take(&point) && locks == 2 && !masked);
     assert(point.raw[0] == 56 && point.raw[1] == 78 && point.ranges == 0x38);
     assert(!scope_hw_slow_take(&point) && locks == 2);
-    for (unsigned i = 0; i < 301; ++i) scope_slow_enqueue(i, i, 0x19);
+    for (unsigned i = 0; i <= SCOPE_SLOW_ROLL_MAX_POINTS; ++i) scope_slow_enqueue(i, i, 0x19);
     assert(scope_hw_slow_take(&point) && point.ranges == SCOPE_ROLL_GAP);
-    for (unsigned i = 2; i <= 300; ++i) {
+    for (unsigned i = 2; i <= SCOPE_SLOW_ROLL_MAX_POINTS; ++i) {
         assert(scope_hw_slow_take(&point) && point.ranges == 0x19);
         assert(point.raw[0] == (uint8_t)i && point.raw[1] == (uint8_t)i);
     }

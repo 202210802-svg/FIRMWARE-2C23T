@@ -1,9 +1,11 @@
 # F2C23T Custom Firmware
 
-> **Modified version (r1), December 2026.** Based on
-> [OpenScope-2C23T](https://github.com/rosenrot00/OpenScope-2C23T) v2026.12.10, GPL-3.0. Changes: trigger level in
-> steps that follow V/div, an FFT view of its own in dB, and a measurement strip above the plot. Tested on a PC only,
-> not yet on a device.
+> **Modified version (r2), December 2026.** Based on
+> [OpenScope-2C23T](https://github.com/rosenrot00/OpenScope-2C23T) v2026.12.10, GPL-3.0. Changes: a new look for every
+> screen, an oscilloscope that uses the full width with a 10×8 graticule and three backgrounds, components drawn next to
+> the multimeter's reading (a resistor shows the colour code of the measured value), a trigger level in steps that
+> follow V/div, an FFT view of its own in dB, and a measurement strip below the plot. Tested on a PC only, not yet on a
+> device.
 
 Custom firmware for the F2C23T handheld multimeter, oscilloscope, and signal generator.
 
@@ -16,6 +18,7 @@ The goal of this repository is to provide an open, improved firmware base for th
 | <img src="docs/screenshots/menu-1.png" width="320" alt="Main menu"/> | <img src="docs/screenshots/dmm-02-dc-voltage.png" width="320" alt="Multimeter: DC voltage"/> | <img src="docs/screenshots/dmm-20-capacitance.png" width="320" alt="Multimeter: capacitance"/> |
 | <img src="docs/screenshots/dmm-07-ac-high-voltage.png" width="320" alt="Multimeter: high voltage"/> | <img src="docs/screenshots/dmm-17-continuity-closed.png" width="320" alt="Multimeter: continuity closed"/> | <img src="docs/screenshots/dmm-14-rel-positive.png" width="320" alt="Multimeter: relative mode"/> |
 | <img src="docs/screenshots/scope-1.png" width="320" alt="Oscilloscope"/> | <img src="docs/screenshots/scope-row-trigger.png" width="320" alt="Oscilloscope: trigger settings"/> | <img src="docs/screenshots/scope-math-menu.png" width="320" alt="Oscilloscope: Analytical / Math menu"/> |
+| <img src="docs/screenshots/scope-grid-amber.png" width="320" alt="Oscilloscope: amber background"/> | <img src="docs/screenshots/scope-grid-black.png" width="320" alt="Oscilloscope: black background"/> | <img src="docs/screenshots/dmm-32-resistor-4k7.png" width="320" alt="Multimeter: resistor colour code"/> |
 | <img src="docs/screenshots/scope-bode.png" width="320" alt="Oscilloscope: Bode plot"/> | <img src="docs/screenshots/gen-1.png" width="320" alt="Signal generator"/> | <img src="docs/screenshots/gen-sweep-menu.png" width="320" alt="Signal generator: sweep and modulation"/> |
 | <img src="docs/screenshots/settings-1.png" width="320" alt="Settings"/> | <img src="docs/screenshots/settings-reset-confirm.png" width="320" alt="Settings: factory reset dialog"/> | <img src="docs/screenshots/dmm-22-temperature-f.png" width="320" alt="Multimeter: temperature in Fahrenheit"/> |
 
@@ -41,15 +44,15 @@ These features extend the stock multimeter, oscilloscope, and signal generator.
 - **Adaptive FFT spectrum:** selectable windows, averaging and max hold. Both hardware versions support up to 2,048 FFT points. Single-channel capture raises the limit to **4,096 points ★**.
 - **Signal-generator sweep and FM menu** opened by long-pressing `CH1`, with linear/logarithmic sweeps and sine, triangle, or square frequency modulation.
 - **Arbitrary waveform playback from CSV files** stored on the device's USB drive. See the ready-to-use [sine](examples/sine.csv) and [action-potential](https://github.com/user-attachments/files/29925821/HH.csv) examples.
-- **Modern interface** for every screen: a flat dark theme with rounded cards, anti-aliased Inter type, Lucide-style icons, proper unit symbols (Ω, µ, °C) and one colour per tool. See [Interface](#interface).
-- **Multimeter screen** with a large reading, a bar graph against the meter's current range (centred on zero in REL mode), a MIN / AVG / MAX row, and a dedicated live-wire card.
+- **Modern interface** for every screen: dark glass panels set into a graphite body, raised keys with a coloured lamp, anti-aliased Inter type, Lucide-style icons, proper unit symbols (Ω, µ, °C) and one colour per tool. See [Interface](#interface).
+- **Multimeter screen** with a large reading, a drawing of what is being measured, a segmented bar graph against the meter's current range (centred on zero in REL mode), a MIN / AVG / MAX row, and a dedicated live-wire card.
 - **Improved oscilloscope controls** with channel menus, trigger setup, move/cursor/measurement menus, rolling display, and clearer scale/readout handling.
-- **Oscilloscope quick controls:** While running in the main scope view, Left/Right adjusts time/div and Up/Down adjusts V/div for the highlighted channel. A short press of `AUTO` centers the 0 V marker when only one channel is enabled. Both channel traces use a one-pixel stroke in Y-T and Roll.
+- **Oscilloscope quick controls:** While running in the main scope view, Left/Right adjusts time/div and Up/Down adjusts V/div for the highlighted channel. A short press of `AUTO` centers the 0 V marker when only one channel is enabled. Both channel traces use a one-pixel stroke with a soft edge, and a light below it in Y-T.
 - **Capture zoom:** In Y-T mode, use Left/Right during HOLD or after a SINGLE capture to inspect the stored samples. Zoom is limited to the recorded buffer. Press Play to resume at the original timebase. Rolling captures stay frozen at their original scale.
 - **Free-running acquisition:** press **TRIGGER**, then use **Up/Down** on **Mode** to select **FREE**. Unlike AUTO, FREE shows each finished acquisition without waiting for an edge. Switching back restores the previous source, edge and level. **Play** starts or holds acquisition without changing the selected trigger or cursor setting.
 - **Oscilloscope baseline calibration:** disconnect the signal and short each selected probe tip to its own ground. Hold `AUTO` in the scope to calibrate all nine voltage ranges on both channels, or open a channel menu first to calibrate only that channel. `MENU` cancels without replacing the previous calibration. This sets zero, not gain.
 - **Runtime USB mass storage** while the device is running.
-- **USB serial (CDC) telemetry and remote control** with 300-point scope traces and signal-generator controls while viewing the scope.
+- **USB serial (CDC) telemetry and remote control** with 250-point scope traces (25 per division; 300 before the graticule went from 12 to 10 divisions) and signal-generator controls while viewing the scope.
   The community-developed Windows companion [FNIRSI 2C23T Studio](https://github.com/Daddelgreis74/fnirsi-2c23t-studio) uses this interface for live measurements, data logging, remote controls, and screenshots.
   `SCOPE:FREQ?` returns the two frequency readouts as shown on the device, e.g. `$FREQ,0.4Hz,--`. A dash pair means there is no valid measurement. The existing `$SCOPE` stream keeps its integer-Hz format.
   After a DMM measurement mode change, `$DMM` telemetry reports `HOLD` with an empty value and unit (for example, `$DMM,DCV,,,HOLD`) until the meter sends a valid reading. Temperature units are explicitly `DEGC` and `DEGF`. `GEN:DUTY:<percent>` reports the accepted setting as `$DUTY,<percent>`, also available via `GEN:DUTY:?`, without changing the `$GEN` format.
@@ -61,17 +64,19 @@ These features extend the stock multimeter, oscilloscope, and signal generator.
 
 ## Interface
 
-Every tool uses one visual language: a status bar (tool name, USB, charging and battery), rounded cards, and rows of rounded chips for the settings you change with the arrow keys. The selected chip or row is outlined in the tool's colour: blue for the multimeter, green for the oscilloscope, violet for the signal generator, and amber for settings.
+Every tool uses one visual language: a header (tool name, USB, charging and battery), a dark glass panel, and a row of raised keys for the settings you change with the arrow keys. The selected key has a lit lamp along its top edge and a glowing rim in the tool's colour: green for the oscilloscope, violet for the signal generator, and amber for settings. The multimeter takes the colour of what it measures. Values are plain text, without a box behind them. The body around the panel shows everywhere except in the oscilloscope, whose picture reaches both edges of the display.
 
 - **Main menu (`MENU`):** a 2×2 grid. Use the arrow keys (left/right and up/down) to choose and `‖▶` to open.
-- **Multimeter:** the four softkeys show the last selected measurement in each group, with the active group highlighted. Press its key again to cycle within the group. The temperature/live-wire key cycles through °C, °F and LIVE. HOLD and REL appear as tags on the reading card. Readings above 30 V AC or 60 V DC turn red and get a solid HIGH VOLTAGE tag (30–60 V DC: amber CAUTION). An open circuit or overload reads OL.
+- **Multimeter:** the four softkeys show the last selected measurement in each group, with the active group's lamp lit. Press its key again to cycle within the group. The temperature/live-wire key cycles through °C, °F and LIVE. HOLD and REL appear above the reading. Readings above 30 V AC or 60 V DC turn red and get a HIGH VOLTAGE warning (30–60 V DC: amber CAUTION). An open circuit or overload reads OL.
 - **Multimeter statistics:** press `CH1` to reset MIN / AVG / MAX.
 - **Bar graph:** the meter shows four digits, so its decimal point marks its current range ("12.35" V is on the 0–100 V range). The bar shows the reading against that range and only rescales when the meter changes range. Negative readings fill from the right on a −range…0 axis. In REL the bar is centred on zero and spans ±range. Temperature has no bar.
-- **Continuity:** in the Diode / Continuity mode the resistance stays the big number; below 50 Ω it turns green and a small CLOSED tag appears.
+- **Resistor colour code:** in resistance mode the drawn resistor carries the bands of the measured value: two digits, the multiplier (gold and silver below 10 Ω) and gold for the tolerance. They change with the reading. OL has no bands.
+- **Continuity:** in the Diode / Continuity mode the resistance stays the big number; below 50 Ω it turns green and a small CLOSED appears.
 - **Live wire:** put the red lead in the V jack and touch the probe tip to the wire. It is a single-probe phase check, so confirm with a voltage measurement.
-- **Oscilloscope:** a dotted graticule, numbered channel tags, a trigger-level tag with an edge icon, a measurement strip above the plot that never covers a trace, and a bottom bar with CH1/CH2 V/div, the timebase and RUN/HOLD/ROLL. The Analytical / Math, FFT and Bode views use the same style.
+- **Oscilloscope:** a full-width graticule of 10×8 divisions with five subdivisions each. Lines fall exactly on whole divisions of the time/div and V/div settings, and the channels start one division above and below the middle, on a line. Numbered channel tags, a dashed trigger level with its value and edge icon, a measurement strip below the plot that never covers a trace, and keys with CH1/CH2 V/div, the timebase and RUN/HOLD/ROLL. The Analytical / Math, FFT and Bode views use the same style.
+- **Oscilloscope background:** long-press `CH1` and use Left/Right on **Background** to choose **Blue**, **Amber** or **Black** (lines only). The choice is saved.
 - **Signal generator:** a waveform card with a live preview, an Output card (green when on), and digit-by-digit editors for frequency, duty cycle and amplitude. The frequency editor uses seven digits in Hz, from `0,000,001` to `2,000,000`. Select a digit with left/right and adjust it with up/down. The separator commas are not editable.
-- **Settings:** tiles with icons and level meters, an info card (firmware version, hardware revision, free USB space), and rounded confirmation dialogs.
+- **Settings:** tiles with icons and level meters, an info card (firmware version, hardware revision, free USB space), and confirmation dialogs.
 
 ### Fonts, icons and screenshots
 
@@ -107,13 +112,11 @@ To open it:
 5. Set `Plot` to `FFT CH1` or `FFT CH2` for an enabled input.
 6. Press the center `OK/HOLD` button or `MENU` to close the menu.
 
-The FFT uses the consecutive raw samples in the visible time window, not a resampled display trace. It rounds the transform length up to a power of two (minimum 256), filling the rest with zeros. Padding does not add measured data. For example, at 10 µs/div with a centered trigger on `<HW4`, a single channel provides 3,600 visible samples for a 4,096-point FFT ★.
+The FFT uses the consecutive raw samples in the visible time window, not a resampled display trace. It rounds the transform length up to a power of two (minimum 256), filling the rest with zeros. Padding does not add measured data. For example, at 10 µs/div with a centered trigger on `<HW4`, a single channel provides 3,000 visible samples for a 4,096-point FFT ★.
 
 The spectrum has the plot to itself: 0 dB is the strongest line, the scale reaches 80 dB below it, and the frequency axis runs from 0 to half the sample rate. The time traces return when `Plot` is set back to `Normal`; `Hide traces` has no effect meanwhile.
 
 Use a longer time window to distinguish closely spaced frequencies, or a shorter one to see higher frequencies. The scale and cursors follow the actual sample rate. Each column shows its strongest bin; the peak readout uses the bin frequency, not the pixel position. The Bode sweep uses a separate 256-point phase measurement.
-
-Screenshots of the FFT view can be added here.
 
 ## Signal Generator Sweep and FM
 

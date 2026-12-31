@@ -180,7 +180,7 @@ static void test_roll_clock(void) {
     assert(scope_tmr1_hz(0, 1u << 25, 0) == 8000000u);
     assert(scope_tmr1_hz(4u, 1u << 25, 1u << 9) == 8000000u); // Direct HEXT
     const uint32_t clocks[] = {8000000, 72000000, 96000000, 192000000, 240000000};
-    const uint16_t intervals_ms[] = {20, 400}; // 12 divisions / 300 roll points.
+    const uint16_t intervals_ms[] = {20, 400}; // 25 roll points per division.
     for (unsigned i = 0; i < sizeof(clocks)/sizeof(clocks[0]); ++i) {
         for (unsigned j = 0; j < sizeof(intervals_ms)/sizeof(intervals_ms[0]); ++j) {
             uint16_t ms = intervals_ms[j];

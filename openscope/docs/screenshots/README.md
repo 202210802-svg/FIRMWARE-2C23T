@@ -14,10 +14,12 @@ Rendered on a PC by the firmware's own drawing code with `make screenshots`: eac
 | <img src="dmm-11-auto-resistance.png" width="320"/><br/>Auto Detect: resistance | <img src="dmm-12-resistance.png" width="320"/><br/>Resistance |
 | <img src="dmm-13-resistance-open.png" width="320"/><br/>Open circuit (OL) | <img src="dmm-14-rel-positive.png" width="320"/><br/>REL: positive difference, bar centred on zero |
 | <img src="dmm-15-rel-negative.png" width="320"/><br/>REL: negative difference | <img src="dmm-16-rel-no-reading.png" width="320"/><br/>REL with no reading |
-| <img src="dmm-17-continuity-closed.png" width="320"/><br/>Continuity closed (< 50 Ω): value first, small CLOSED tag | <img src="dmm-18-continuity-open.png" width="320"/><br/>Continuity open |
+| <img src="dmm-17-continuity-closed.png" width="320"/><br/>Continuity closed (< 50 Ω): value first, small CLOSED | <img src="dmm-18-continuity-open.png" width="320"/><br/>Continuity open |
 | <img src="dmm-19-diode.png" width="320"/><br/>Diode forward voltage | <img src="dmm-20-capacitance.png" width="320"/><br/>Capacitance |
 | <img src="dmm-21-temperature-c.png" width="320"/><br/>Temperature °C (no bar) | <img src="dmm-22-temperature-f.png" width="320"/><br/>Temperature °F |
 | <img src="dmm-23-ac-current-high.png" width="320"/><br/>AC current, high jack | <img src="dmm-24-dc-current-low.png" width="320"/><br/>DC current, low jack |
+| <img src="dmm-30-resistor-0r4.png" width="320"/><br/>0.4 Ω: yellow, black, silver | <img src="dmm-31-resistor-220r.png" width="320"/><br/>220 Ω: red, red, brown |
+| <img src="dmm-32-resistor-4k7.png" width="320"/><br/>4.7 kΩ: yellow, violet, red | <img src="dmm-33-resistor-680k.png" width="320"/><br/>680 kΩ: blue, grey, yellow |
 | <img src="dmm-25-live-idle.png" width="320"/><br/>Live wire: idle | <img src="dmm-26-live-detected.png" width="320"/><br/>Live wire: detected |
 
 ## Main menu
@@ -36,6 +38,8 @@ Rendered on a PC by the firmware's own drawing code with `make screenshots`: eac
 | <img src="scope-fft.png" width="320"/><br/>FFT view | <img src="scope-math-menu.png" width="320"/><br/>Analytical / Math menu |
 | <img src="scope-row-channel.png" width="320"/><br/>Channel menu | <img src="scope-row-main.png" width="320"/><br/>Main parameter row |
 | <img src="scope-row-measure.png" width="320"/><br/>Measurement menu | <img src="scope-row-trigger.png" width="320"/><br/>Trigger menu |
+| <img src="scope-grid-blue.png" width="320"/><br/>Background: Blue | <img src="scope-grid-amber.png" width="320"/><br/>Background: Amber |
+| <img src="scope-grid-black.png" width="320"/><br/>Background: Black, lines only | <img src="scope-background-menu.png" width="320"/><br/>Choosing the background |
 | <img src="scope-calibration.png" width="320"/><br/>Baseline calibration, both channels | <img src="scope-calibration-ch2.png" width="320"/><br/>Baseline calibration, CH2 only |
 
 ## Signal generator

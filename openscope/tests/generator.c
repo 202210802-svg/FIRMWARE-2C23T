@@ -136,6 +136,7 @@ void lcd_text_center(uint16_t x, uint16_t y, uint16_t w, const char *str, uint16
 uint16_t lcd_text_width(const char *text, uint8_t scale) { return (uint16_t)(strlen(text) * 6u * scale); }
 uint8_t lcd_collecting(void) { return 0; }
 void lcd_mark_dirty(uint16_t x, uint16_t y, uint16_t w, uint16_t h) { (void)x; (void)y; (void)w; (void)h; }
+uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1) { (void)y; (void)x0; (void)x1; return 0; }
 void lcd_pixel(int16_t x, int16_t y, uint16_t color) { (void)x; (void)y; (void)color; }
 uint32_t load_counter_read(void) { return 0; }
 uint32_t board_wall_cycles(void) { return 0; }

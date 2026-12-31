@@ -33,3 +33,7 @@ const uint16_t *lcd_framebuffer(void);
 uint8_t lcd_collecting(void);
 void lcd_mark_dirty(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 void lcd_pixel(int16_t x, int16_t y, uint16_t color);
+// Row y of the picture being composed, cut to the part that is being drawn:
+// narrows x0..x1 and returns the pixel at x0. Null when nothing is left, and
+// outside a render pass.
+uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1);

@@ -720,3 +720,19 @@ void lcd_pixel(int16_t x, int16_t y, uint16_t color) {
     }
     lcd_plot_direct(x, y, color);
 }
+
+uint16_t *lcd_span(int16_t y, int16_t *x0, int16_t *x1) {
+    if (lcd_pass != LCD_PASS_RENDER || y < (int16_t)band_y0 || y > (int16_t)band_y1) {
+        return 0;
+    }
+    if (*x0 < (int16_t)band_x0) {
+        *x0 = (int16_t)band_x0;
+    }
+    if (*x1 > (int16_t)band_x1) {
+        *x1 = (int16_t)band_x1;
+    }
+    if (*x0 > *x1) {
+        return 0;
+    }
+    return &band_buffer[(uint32_t)(y - (int16_t)band_y0) * LCD_WIDTH + (uint16_t)*x0];
+}

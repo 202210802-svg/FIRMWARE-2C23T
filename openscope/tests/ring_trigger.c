@@ -109,8 +109,8 @@ static void check_density(unsigned lanes) {
                 uint32_t expected = screen / clock;
                 if (expected > plan.points) expected = plan.points;
                 int distance = pos < 0 ? -pos : pos;
-                assert(plan.points == factor * (distance <= 11 ? 1800 : distance <= 38 ? 1500 :
-                                       distance <= 77 ? 1200 : 960));
+                assert(plan.points == factor * SCOPE_X_DIVS * (distance <= 38 ? 150 : distance <= 69 ? 125 :
+                                                      distance <= 117 ? 100 : 80));
                 uint32_t n = scope_visible_sample_count();
                 assert(n + 5u * factor >= expected && n <= expected + 5u * factor);
                 uint32_t span = scope_sampling_span(plan);
@@ -138,13 +138,13 @@ static void check_adaptive_window(void) {
     ui.scope_timebase = 6;
     scope_h_pos = 0;
     scope_apply_settings();
-    assert(scope_visible_sample_count() == 1800 && scope_sample_period_ns() == 33);
+    assert(scope_visible_sample_count() == 150 * SCOPE_X_DIVS && scope_sample_period_ns() == 33);
     assert(scope_sample_interval_ns() > 33.33f && scope_sample_interval_ns() < 33.34f);
     assert(scope_period_hz(60) > 499990 && scope_period_hz(60) < 500010);
     unsigned configs = configure_count;
     for (unsigned i = 0; i < SCOPE_H_POS_LIMIT; ++i) scope_adjust_h_pos(1);
-    assert(configure_count == configs + 3 && scope_record_target == 960);
-    assert(scope_visible_sample_count() == 960);
+    assert(configure_count == configs + 3 && scope_record_target == 80 * SCOPE_X_DIVS);
+    assert(scope_visible_sample_count() == 80 * SCOPE_X_DIVS);
     assert(scope_sample_interval_ns() > 62.49f && scope_sample_interval_ns() < 62.51f);
     assert(scope_period_hz(32) > 499990 && scope_period_hz(32) < 500010);
     ui.running = 0;
@@ -153,12 +153,12 @@ static void check_adaptive_window(void) {
     assert(scope_sampling_span(scope_record_plan()) == held_span && configure_count == configs + 3);
     ui.running = 1;
     scope_sync_ring_density();
-    assert(scope_visible_sample_count() == 1800 && configure_count == configs + 4);
+    assert(scope_visible_sample_count() == 150 * SCOPE_X_DIVS && configure_count == configs + 4);
     ui.scope_timebase = 4;
     scope_apply_settings();
     configs = configure_count;
     for (unsigned i = 0; i < SCOPE_H_POS_LIMIT; ++i) scope_adjust_h_pos(-1);
-    assert(scope_visible_sample_count() == 600 && configure_count == configs);
+    assert(scope_visible_sample_count() == 50 * SCOPE_X_DIVS && configure_count == configs);
     ui.scope_timebase = SCOPE_SLOW_ROLL_TIMEBASE_START;
     assert(scope_sampling_span(scope_record_plan()) == 0x80000u);
     assert(scope_visible_sample_count() == SCOPE_SLOW_ROLL_MAX_POINTS);
@@ -222,7 +222,7 @@ static void check_peak_detect(void) {
 
     tx_count = 0;
     scope_stream_telemetry(100);
-    assert(tx_count == 3 && strlen(tx_ch2) == 610);
+    assert(tx_count == 3 && strlen(tx_ch2) == 10 + 2 * SCOPE_VISIBLE_SAMPLE_COUNT);
     const char *pulse = strstr(tx_ch2 + 8, "78A6");
     assert(pulse && !strstr(pulse+4, "78A6"));
     scope_column_t columns[301];
@@ -272,7 +272,7 @@ static void check_single_channel(void) {
         scope_toggle_active_channel_enabled();
         assert(!scope_frame_valid && scope_record_channel == ch + 1u);
         assert(ui.scope_trigger_source == ch + 1u && scope_record_count() == 4096);
-        assert(scope_visible_sample_count() == 3600);
+        assert(scope_visible_sample_count() == 300 * SCOPE_X_DIVS);
         for (unsigned i = 0; i < SCOPE_SAMPLE_BYTES; ++i)
             scope_samples[i] = ((i + 52u) % 60u) < 30u ? 160 : 96;
         scope_samples[3970] = 180; // Outside the first 2048 samples and the central screen.
@@ -308,7 +308,7 @@ static void check_single_channel(void) {
         assert(!scope_desired_channel());
         ui.scope_timebase = 6;
         scope_apply_settings();
-        assert(scope_visible_sample_count() == 3000 && scope_sample_period_ns() == 20);
+        assert(scope_visible_sample_count() == 250 * SCOPE_X_DIVS && scope_sample_period_ns() == 20);
         scope_ring_select(1);
         assert((armed_config & 1u) && ((armed_config >> 10) & 1u) == ch);
         scope_toggle_active_channel_enabled();

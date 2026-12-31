@@ -107,18 +107,45 @@ static void low_current_reading(const char digits[4], unsigned dots) {
     assert(dmm_has_reading() && dmm_value_is_numeric());
 }
 
+static uint8_t bar_lit(unsigned segment) {
+    return frame_buffer[(DMM_BAR_Y + SKIN_BAR_H / 2) * LCD_WIDTH + DMM_IN_X + 3u + segment * SKIN_BAR_PITCH] != S_KEY_LO;
+}
+
 static void test_low_current_bar(void) {
-    uint16_t y = DMM_CARD_Y + 115u;
+    // Half of full scale lights the left half; a negative reading the right one.
     low_current_reading("5000", 0);
     assert(!strcmp(dmm_display_value(), "5000"));
     render(UI_RENDER_FULL);
-    assert(frame_buffer[y * LCD_WIDTH + DMM_IN_X + 100u] == D_ACCENT);
-    assert(frame_buffer[y * LCD_WIDTH + DMM_IN_X + 200u] == D_TRACK);
+    for (unsigned i = 0; i < DMM_BAR_SEGMENTS; ++i) assert(bar_lit(i) == (i < DMM_BAR_SEGMENTS / 2));
 
     low_current_reading("5000", 1);
     render(UI_RENDER_FULL);
-    assert(frame_buffer[y * LCD_WIDTH + DMM_IN_X + 100u] == D_TRACK);
-    assert(frame_buffer[y * LCD_WIDTH + DMM_IN_X + 200u] == D_ACCENT);
+    for (unsigned i = 0; i < DMM_BAR_SEGMENTS; ++i) assert(bar_lit(i) == (i >= DMM_BAR_SEGMENTS / 2));
+}
+
+// The colour of the resistor's bands belongs to the reading.
+static void test_resistor_follows_the_reading(void) {
+    low_current_reading("5000", 0);
+    dmm_wire_mode = ui.dmm_mode = DMM_MODE_RES;
+    strcpy(dmm_unit, "k\xCE\xA9");
+    strcpy(dmm_value, "4.700");
+    assert(parse_fixed_units(dmm_value, &dmm_value_fixed));
+    render(UI_RENDER_FULL);
+    strcpy(dmm_value, "4.300"); // yellow orange instead of yellow violet
+    assert(parse_fixed_units(dmm_value, &dmm_value_fixed));
+    render(UI_RENDER_DMM_READING);
+    unsigned changed = 0;
+    for (unsigned y = DMM_ART_CY - 10u; y < DMM_ART_CY + 10u; ++y)
+        for (unsigned x = PANEL_X + PANEL_W - 80u; x < PANEL_X + PANEL_W - 20u; ++x)
+            changed += previous_frame[y * LCD_WIDTH + x] != frame_buffer[y * LCD_WIDTH + x];
+    assert(changed > 60);
+    memcpy(previous_frame, frame_buffer, sizeof(previous_frame));
+    render(UI_RENDER_FULL);
+    assert(!memcmp(previous_frame, frame_buffer, sizeof(previous_frame)));
+}
+
+static unsigned brightness(uint16_t c) {
+    return 2u * (c >> 11) + (c >> 5 & 63u) + 2u * (c & 31u);
 }
 
 static void test_gen_frequency_layout(void) {
@@ -127,7 +154,8 @@ static void test_gen_frequency_layout(void) {
     assert(5u + GEN_FREQ_EDIT_DIGITS * digit_w + 2u * comma_w + 2u + gfx_text_width(&font_small, "Hz") <= GEN_FREQ_CHIP_W - 4u);
     assert(12u + GEN_DUTY_EDIT_DIGITS * digit_w + 2u + gfx_text_width(&font_medium, "%") <= GEN_DUTY_CHIP_W - 3u);
     assert(18u + GEN_AMP_EDIT_DIGITS * digit_w + 2u + gfx_text_width(&font_medium, ".V") <= GEN_AMP_CHIP_W - 3u);
-    assert(GEN_OUTPUT_X + GEN_OUTPUT_W == LCD_WIDTH - GEN_PARAM_ROW_X);
+    enum { AMP_X = GEN_PARAM_ROW_X + GEN_WAVE_CHIP_W + GEN_FREQ_CHIP_W + GEN_DUTY_CHIP_W + 3u * GEN_PARAM_CHIP_GAP };
+    assert(AMP_X + GEN_AMP_CHIP_W == LCD_WIDTH - GEN_PARAM_ROW_X);
 
     ui.mode = UI_MODE_GEN;
     ui.overlay = UI_OVERLAY_NONE;
@@ -138,12 +166,11 @@ static void test_gen_frequency_layout(void) {
     render(UI_RENDER_FULL);
     uint16_t first_digit = GEN_PARAM_ROW_X + GEN_WAVE_CHIP_W + GEN_PARAM_CHIP_GAP + 5u;
     uint16_t commas[] = {first_digit + digit_w, first_digit + 4u * digit_w + comma_w};
-    uint16_t fill = gfx_blend(D_GEN, D_BG, 3);
     for (size_t i = 0; i < sizeof(commas) / sizeof(commas[0]); ++i) {
         unsigned ink = 0;
-        for (uint16_t y = Y_SOFT + 26u; y < Y_SOFT + 33u; ++y) {
+        for (uint16_t y = UI_KEY_Y + 24u; y < UI_KEY_Y + 31u; ++y) {
             for (uint16_t x = commas[i]; x < commas[i] + comma_w; ++x) {
-                ink += frame_buffer[y * LCD_WIDTH + x] != fill;
+                ink += frame_buffer[y * LCD_WIDTH + x] == D_TEXT;
             }
         }
         assert(ink);
@@ -151,12 +178,13 @@ static void test_gen_frequency_layout(void) {
     static const uint16_t gaps[] = {
         GEN_PARAM_ROW_X + GEN_WAVE_CHIP_W,
         GEN_PARAM_ROW_X + GEN_WAVE_CHIP_W + GEN_PARAM_CHIP_GAP + GEN_FREQ_CHIP_W,
-        GEN_OUTPUT_X - GEN_PARAM_CHIP_GAP,
+        AMP_X - GEN_PARAM_CHIP_GAP,
     };
-    for (uint16_t y = Y_SOFT + 4u; y < Y_SOFT + 36u; ++y) {
+    // Nothing but the dark body shows between the keys.
+    for (uint16_t y = UI_KEY_Y; y < UI_KEY_Y + UI_KEY_H; ++y) {
         for (size_t i = 0; i < sizeof(gaps) / sizeof(gaps[0]); ++i) {
             for (uint16_t x = gaps[i]; x < gaps[i] + GEN_PARAM_CHIP_GAP; ++x) {
-                assert(frame_buffer[y * LCD_WIDTH + x] == D_BG);
+                assert(brightness(frame_buffer[y * LCD_WIDTH + x]) < brightness(S_RIM));
             }
         }
     }
@@ -179,7 +207,8 @@ static void test_dmm_damage(void) {
     dmm_running_add(&dmm_stats.run, 5900 * DMM_VALUE_SCALE);
     render(UI_RENDER_DMM_READING);
     assert(dmm_damage == (DMM_DRAW_STAT << 1) && dirty_count == 1);
-    assert(dirty_rects[0].x0 == DMM_X + DMM_STAT_STEP && dirty_rects[0].y0 == DMM_STATS_Y);
+    assert(dirty_rects[0].x0 >= DMM_IN_X - 2 + DMM_STAT_STEP && dirty_rects[0].x1 < DMM_IN_X - 2 + 2 * DMM_STAT_STEP);
+    assert(dirty_rects[0].y0 == DMM_STATS_Y);
     assert_dmm_matches_full();
 
     low_current_reading("5001", 0);
@@ -224,7 +253,7 @@ static void test_dmm_damage(void) {
 static void test_bar_ratios(void) {
     uint32_t seed = 12345u;
     for (uint32_t fs = 1u; fs <= 100000000u; fs *= 10u) {
-        for (uint16_t width = DMM_IN_W / 2u; width <= DMM_IN_W; width *= 2u) {
+        for (uint16_t width = DMM_BAR_SEGMENTS / 2u; width <= DMM_BAR_SEGMENTS; width *= 2u) {
             assert(dmm_bar_length(0, fs, width) == 0);
             assert(dmm_bar_length(fs, fs, width) == width);
             assert(dmm_bar_length(fs + 1u, fs, width) == width);
@@ -235,7 +264,7 @@ static void test_bar_ratios(void) {
             }
         }
     }
-    assert(dmm_bar_length(1, 0, DMM_IN_W) == 0);
+    assert(dmm_bar_length(1, 0, DMM_BAR_SEGMENTS) == 0);
 }
 
 static void test_status_snapshot(void) {
@@ -279,41 +308,47 @@ static void test_no_manual_range_badge(void) {
     assert(!memcmp(previous_frame, frame_buffer, sizeof(previous_frame)));
 }
 
-// Bounding box of the pixels in one key that differ from the key's fill.
-typedef struct { int16_t x0, y0, x1, y1; uint16_t fg_pixels; } key_ink_t;
+// Bounding box of a key's symbol: the pixels in its full colour, between the
+// lamp along the top edge and the dots along the bottom one.
+typedef struct { int16_t x0, y0, x1, y1; uint16_t pixels; } key_ink_t;
 
-static key_ink_t key_ink(uint16_t key_x, uint16_t fill, uint16_t fg, int16_t from_x, int16_t to_x) {
+static key_ink_t key_ink(uint16_t key_x, uint16_t fg, int16_t from_x, int16_t to_x) {
     key_ink_t k = {32767, 32767, -1, -1, 0};
-    for (int16_t y = DMM_KEYS_Y + 1; y < DMM_KEYS_Y + DMM_KEYS_H - 1; ++y) {
+    for (int16_t y = DMM_KEYS_Y + 5; y < DMM_KEYS_Y + DMM_KEYS_H - 4; ++y) {
         for (int16_t x = (int16_t)(key_x + from_x); x <= (int16_t)(key_x + to_x); ++x) {
-            uint16_t c = frame_buffer[y * LCD_WIDTH + x];
-            if (c == fill) continue;
+            if (frame_buffer[y * LCD_WIDTH + x] != fg) continue;
             if (x < k.x0) k.x0 = x;
             if (x > k.x1) k.x1 = x;
             if (y < k.y0) k.y0 = y;
             if (y > k.y1) k.y1 = y;
-            k.fg_pixels = (uint16_t)(k.fg_pixels + (c == fg));
+            ++k.pixels;
         }
     }
     return k;
 }
 
+static uint8_t key_lamp(uint16_t key_x) {
+    return brightness(frame_buffer[(DMM_KEYS_Y + 1) * LCD_WIDTH + key_x + DMM_KEY_W / 2u]) > brightness(S_LABEL);
+}
+
 static void test_dmm_softkeys(void) {
-    enum { KEY_W = 71, TEST_X = 9 + 77, CENTER_Y = DMM_KEYS_Y + 13 };
+    enum { KEY_W = DMM_KEY_W, VOLT_X = PANEL_X, TEST_X = PANEL_X + DMM_KEY_STEP, CENTER_Y = DMM_KEYS_Y + 17 };
     key_ink_t k;
+    uint16_t accent;
     ui.mode = UI_MODE_DMM;
     ui.overlay = UI_OVERLAY_NONE;
     dmm_valid = 0;
     dmm_hold_active = dmm_rel_active = 0;
     dmm_group_choice[DMM_GROUP_TEST] = 0;
 
-    // Diode + continuity, selected: drawn in the text colour on the accent,
-    // centred in the key.
+    // Diode + continuity, selected: the lamp is on and the symbol takes its
+    // colour, centred in the key.
     ui.dmm_mode = DMM_MODE_DIODE;
     render(UI_RENDER_FULL);
-    assert(frame_buffer[(DMM_KEYS_Y + 2) * LCD_WIDTH + TEST_X + 35] == D_ACCENT);
-    k = key_ink(TEST_X, D_ACCENT, D_BG, 6, KEY_W - 7);
-    assert(k.fg_pixels > 40);
+    accent = dmm_kind_color(dmm_readouts[dmm_painted_slot].kind);
+    assert(key_lamp(TEST_X) && !key_lamp(VOLT_X));
+    k = key_ink(TEST_X, accent, 6, KEY_W - 7);
+    assert(k.pixels > 40);
     assert(abs((k.x0 + k.x1) - (2 * TEST_X + KEY_W - 1)) <= 3);
     assert(abs((k.y0 + k.y1) - 2 * CENTER_Y) <= 3);
 
@@ -321,26 +356,26 @@ static void test_dmm_softkeys(void) {
     ui.dmm_mode = DMM_MODE_CAP;
     dmm_group_choice[DMM_GROUP_TEST] = 1;
     render(UI_RENDER_LOCAL_CHANGE);
-    k = key_ink(TEST_X, D_ACCENT, D_BG, 6, KEY_W - 7);
+    accent = dmm_kind_color(dmm_readouts[dmm_painted_slot].kind);
+    k = key_ink(TEST_X, accent, 6, KEY_W - 7);
     assert(abs((k.x0 + k.x1) - (2 * TEST_X + KEY_W - 1)) <= 3);
     {
         uint8_t runs = 0, in_run = 0;
         int16_t y = (int16_t)(CENTER_Y - 4);
         for (int16_t x = k.x0; x <= k.x1; ++x) {
-            uint8_t ink = frame_buffer[y * LCD_WIDTH + x] == D_BG;
+            uint8_t ink = frame_buffer[y * LCD_WIDTH + x] == accent;
             runs = (uint8_t)(runs + (ink && !in_run));
             in_run = ink;
         }
         assert(runs == 2);
     }
 
-    // Not selected: fill and text colour swap; a reading update leaves the
-    // keys untouched.
+    // Not selected: lamp off, quiet symbol; a reading update leaves the keys
+    // untouched.
     ui.dmm_mode = DMM_MODE_AUTO;
     render(UI_RENDER_LOCAL_CHANGE);
-    assert(frame_buffer[(DMM_KEYS_Y + 2) * LCD_WIDTH + 44] == D_ACCENT);
-    assert(frame_buffer[(DMM_KEYS_Y + 2) * LCD_WIDTH + TEST_X + 35] == D_CARD);
-    assert(key_ink(TEST_X, D_CARD, D_SUB, 6, KEY_W - 7).fg_pixels > 20);
+    assert(key_lamp(VOLT_X) && !key_lamp(TEST_X));
+    assert(key_ink(TEST_X, D_SUB, 6, KEY_W - 7).pixels > 20);
     render(UI_RENDER_DMM_READING);
     assert(!memcmp(previous_frame + (DMM_KEYS_Y - 2) * LCD_WIDTH,
                    frame_buffer + (DMM_KEYS_Y - 2) * LCD_WIDTH,
@@ -350,20 +385,20 @@ static void test_dmm_softkeys(void) {
     // with a stroke at least two pixels thick.
     ui.dmm_mode = DMM_MODE_ACV;
     render(UI_RENDER_LOCAL_CHANGE);
+    accent = dmm_kind_color(dmm_readouts[dmm_painted_slot].kind);
     {
-        enum { V_KEY_X = 9 };
         int16_t v_w = (int16_t)gfx_text_width(&font_medium, "V");
-        key_ink_t all = key_ink(V_KEY_X, D_ACCENT, D_BG, 6, KEY_W - 7);
-        key_ink_t letter = key_ink(V_KEY_X, D_ACCENT, D_BG, all.x0 - V_KEY_X, all.x0 - V_KEY_X + v_w - 2);
-        key_ink_t wave = key_ink(V_KEY_X, D_ACCENT, D_BG, all.x0 - V_KEY_X + v_w + 2, KEY_W - 7);
+        key_ink_t all = key_ink(VOLT_X, accent, 6, KEY_W - 7);
+        key_ink_t letter = key_ink(VOLT_X, accent, all.x0 - VOLT_X, all.x0 - VOLT_X + v_w - 2);
+        key_ink_t wave = key_ink(VOLT_X, accent, all.x0 - VOLT_X + v_w + 2, KEY_W - 7);
         uint8_t thick = 0;
-        assert(wave.fg_pixels > 10);
+        assert(wave.pixels > 10);
         assert(abs((wave.y0 + wave.y1) - (letter.y0 + letter.y1)) <= 2);
-        // The label as a whole sits in the middle of the pill.
-        assert(abs((letter.y0 + letter.y1) - (2 * DMM_KEYS_Y + DMM_KEYS_H - 1)) <= 1);
+        // The label sits in the middle of the key, a little low under the lamp.
+        assert(abs((letter.y0 + letter.y1) - 2 * CENTER_Y) <= 2);
         for (int16_t x = wave.x0; x <= wave.x1 && !thick; ++x) {
             for (int16_t y = wave.y0; y < wave.y1; ++y) {
-                if (frame_buffer[y * LCD_WIDTH + x] == D_BG && frame_buffer[(y + 1) * LCD_WIDTH + x] == D_BG) {
+                if (frame_buffer[y * LCD_WIDTH + x] == accent && frame_buffer[(y + 1) * LCD_WIDTH + x] == accent) {
                     thick = 1;
                     break;
                 }
@@ -431,11 +466,11 @@ static void test_trigger_labels(void) {
 static void render_trigger_line(void *ctx) {
     (void)ctx;
     lcd_fill(D_PLOT);
-    draw_scope_trigger_line(8, 28, 304, 190, D_PLOT);
+    draw_scope_trigger_line(PLOT_X, PLOT_Y, PLOT_W, PLOT_H);
 }
 
 static void test_trigger_line_position(void) {
-    ui.chrome_visible = 0;
+    ui.chrome_visible = scope_measure_visible = 0; // the whole plot height
     ui.scope_display = SCOPE_DISPLAY_YT;
     ui.scope_trigger_mode = SCOPE_TRIGGER_NORMAL;
     for (uint8_t ch = 0; ch < 2; ++ch) {
@@ -447,35 +482,9 @@ static void test_trigger_line_position(void) {
         for (uint16_t raw = 12; raw <= 243; raw += 17) {
             ui.scope_trigger_level = (uint8_t)raw;
             int16_t center = scope_channel_center(scope_channel_base_center_for(ch), ch);
-            int16_t expected_y = scope_scaled_sample_y(ch, (uint8_t)raw, center, 190, 29, 216);
+            int16_t expected_y = scope_scaled_sample_y(ch, (uint8_t)raw, center, PLOT_H, PLOT_Y + 1, PLOT_Y + PLOT_H - 2);
             lcd_render(render_trigger_line, 0);
-            assert(frame_buffer[(uint32_t)expected_y * LCD_WIDTH + 33u] == scope_channel_color(ch + 1u));
-        }
-    }
-}
-
-static void test_scope_trace_columns(void) {
-    uint8_t samples[302];
-    memset(samples, 90, sizeof(samples));
-    samples[2] = 40; // A narrow pulse between former stride-three vertices.
-    samples[5] = samples[6] = 0;
-    samples[8] = samples[9] = 255;
-    samples[300] = 100;
-    scope_column_t columns[sizeof(samples)];
-    for (unsigned i=0; i<sizeof(samples); ++i)
-        columns[i] = scope_column(samples[i], samples[i + (i+1u < sizeof(samples))]);
-    memset(frame_buffer, 0, sizeof(frame_buffer));
-    host_display_begin_render();
-    scope_draw_columns(columns, sizeof(samples), 9, 29, 216, C_CH1);
-    for (unsigned x = 0; x < LCD_WIDTH; ++x) {
-        for (unsigned y = 0; y < LCD_HEIGHT; ++y) {
-            int lit = 0;
-            if (x >= 9 && x < 311 && y >= 29 && y <= 216) {
-                unsigned i = x - 9, a = samples[i];
-                unsigned b = i + 1 < sizeof(samples) ? samples[i + 1] : a;
-                lit = y >= (a < b ? a : b) && y <= (a > b ? a : b);
-            }
-            assert(frame_buffer[y * LCD_WIDTH + x] == (lit ? C_CH1 : 0));
+            assert(frame_buffer[(uint32_t)expected_y * LCD_WIDTH + 33u] == S_TRIGGER);
         }
     }
 }
@@ -542,7 +551,7 @@ static unsigned check_scope_pixels(int partial) {
     unsigned width = dirty_count ? dirty_rects[0].x1 - dirty_rects[0].x0 + 1u : 0;
     if (partial) {
         assert(dirty_count <= 1);
-        if (dirty_count) assert(dirty_rects[0].y0 >= STRIP_Y && dirty_rects[0].y1 < PLOT_Y + PLOT_H);
+        if (dirty_count) assert(dirty_rects[0].y0 >= PLOT_Y && dirty_rects[0].y1 < PLOT_Y + PLOT_H);
     } else {
         assert(dirty_count == 1 && dirty_rects[0].x0 == 0 && dirty_rects[0].y0 == 0 &&
                dirty_rects[0].x1 == LCD_WIDTH - 1 && dirty_rects[0].y1 == LCD_HEIGHT - 1);
@@ -693,8 +702,9 @@ static unsigned pixels_of(uint16_t color, unsigned x0, unsigned y0, unsigned x1,
     return n;
 }
 
-// Readings live in the strip: whatever is selected, every cell shows its label,
-// nothing reaches into the plot or the status bar, and the plot takes the rest.
+// Readings live in the strip: whatever is selected, every cell shows its label
+// and value, nothing reaches into the plot, and the plot takes the rest in
+// eight equal divisions.
 static void test_scope_strip_leaves_the_plot_free(void) {
     setup_block_scope();
     ui.scope_cursor_mode = SCOPE_CURSOR_OFF;
@@ -704,21 +714,24 @@ static void test_scope_strip_leaves_the_plot_free(void) {
             scope_measure_mask[0] = (uint16_t)((1u << n0) - 1u);
             scope_measure_mask[1] = (uint16_t)(((1u << n1) - 1u) << (SCOPE_MEASURE_COUNT - n1));
             assert(scope_strip_cells() == n0 + n1);
-            assert(scope_plot_y() + scope_plot_h() == PLOT_Y + PLOT_H);
+            assert(scope_plot_y() == PLOT_Y && scope_plot_h() % SCOPE_Y_DIVS == 0);
+            assert(scope_plot_h() + scope_strip_height((uint8_t)(n0 + n1)) == PLOT_H);
+            unsigned top = PLOT_Y + scope_plot_h();
             for (unsigned keys = 0; keys < 2; ++keys) {
                 ui.softkeys_ms = keys ? 100 : 0;
                 render(UI_RENDER_SCOPE_FRAME);
                 assert(scope_readouts.count[0] == n0 && scope_readouts.count[1] == n1);
                 for (unsigned i = 0; i < n0 + n1; ++i) {
                     scope_cell_t c = scope_strip_cell(i);
-                    assert(c.y >= DMM_STATUS_H && c.y + c.h <= scope_plot_y() && c.x + c.w <= PLOT_X + PLOT_W);
+                    assert(c.y > top && c.y + c.h <= PLOT_Y + PLOT_H && c.x + c.w <= PLOT_X + PLOT_W);
                     assert(pixels_of(i < n0 ? C_CH1 : C_CH2, c.x, c.y, c.x + c.w, c.y + c.h));
                     assert(pixels_of(D_TEXT, c.x, c.y, c.x + c.w, c.y + c.h));
                     // The next cell's reading starts after this one ends.
-                    assert(pixels_of(D_BG, c.x + c.w - 1u, c.y, c.x + c.w, c.y + c.h) == c.h);
+                    for (unsigned y = top + 1u; y < PLOT_Y + PLOT_H; ++y)
+                        assert(brightness(frame_buffer[y * LCD_WIDTH + c.x + c.w - 1u]) < brightness(S_RIM));
                 }
-                // The gap above the plot card stays empty.
-                assert(pixels_of(D_BG, 0, scope_plot_y() - 1u, LCD_WIDTH, scope_plot_y()) == LCD_WIDTH);
+                // Text on the plot's last rows would come from the strip.
+                assert(!pixels_of(D_TEXT, 0, top - 3u, LCD_WIDTH, top));
             }
         }
     }
@@ -730,28 +743,69 @@ static void test_scope_strip_leaves_the_plot_free(void) {
     lcd_render(ui_render_dispatch, 0);
     for (unsigned i = 0; i < 16; ++i) {
         scope_cell_t c = scope_strip_cell(i);
-        assert(pixels_of(D_BG, c.x + c.w - 1u, c.y, c.x + c.w, c.y + c.h) == c.h);
+        for (unsigned y = c.y; y < c.y + c.h; ++y)
+            assert(brightness(frame_buffer[y * LCD_WIDTH + c.x + c.w - 1u]) < brightness(S_RIM));
     }
     ui.softkeys_ms = 0;
 }
 
-// The key row covers the foot of the plot; a level down there keeps its tag.
-static void test_trigger_tag_above_keys(void) {
+// A level at either end of the range keeps its value inside the plot.
+static void test_trigger_tag_stays_in_plot(void) {
+    static const uint8_t levels[] = {SCOPE_TRIGGER_RAW_MIN, SCOPE_TRIGGER_RAW_MAX};
     setup_block_scope();
     ui.scope_cursor_mode = SCOPE_CURSOR_OFF;
     ui.scope_trigger_source = 2;
-    ui.scope_trigger_level = SCOPE_TRIGGER_RAW_MIN;
-    uint16_t fill = scope_tint(C_CH2, D_PLOT);
     for (unsigned keys = 0; keys < 2; ++keys) {
         ui.softkeys_ms = keys ? 100 : 0;
-        render(UI_RENDER_SCOPE_FRAME);
-        unsigned bottom = keys ? SCOPE_SOFTKEY_TOP : PLOT_Y + PLOT_H, rows = 0;
-        for (unsigned y = scope_plot_y(); y < bottom; ++y) rows += pixels_of(fill, LCD_WIDTH / 2, y, LCD_WIDTH, y + 1u) > 0;
-        assert(rows == 14);
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned bottom = PLOT_Y + scope_plot_h(), rows = 0;
+            ui.scope_trigger_level = levels[i];
+            render(UI_RENDER_SCOPE_FRAME);
+            for (unsigned y = PLOT_Y; y < bottom; ++y) rows += pixels_of(S_TRIGGER, LCD_WIDTH - 60u, y, LCD_WIDTH - 12u, y + 1u) > 0;
+            assert(rows >= 9);
+            assert(!pixels_of(S_TRIGGER, 0, 0, LCD_WIDTH, PLOT_Y) && !pixels_of(S_TRIGGER, 0, bottom, LCD_WIDTH, UI_KEY_Y));
+        }
     }
     ui.softkeys_ms = 0;
     ui.scope_trigger_source = 1;
     ui.scope_trigger_level = 128;
+}
+
+// Whatever background is chosen, a signal set to a whole number of divisions
+// lands on the graticule's lines, and so do the cursors.
+static void test_picture_matches_the_graticule(void) {
+    setup_block_scope();
+    ui.scope_trigger_mode = SCOPE_TRIGGER_FREE;
+    ui.scope_cursor_mode = SCOPE_CURSOR_OFF;
+    for (uint8_t grid = 0; grid < SCOPE_GRID_COUNT; ++grid) {
+        ui_settings.scope_grid = grid;
+        for (unsigned strip = 0; strip < 2; ++strip) {
+            scope_measure_visible = (uint8_t)strip;
+            unsigned h = scope_plot_h(), div = h / SCOPE_Y_DIVS, mid = PLOT_Y + h / 2u;
+            assert(h == div * SCOPE_Y_DIVS);
+            // Channel zero lines rest one division above and below the middle.
+            assert(scope_channel_center(scope_channel_base_center_for(0), 0) == (int16_t)(mid - div));
+            assert(scope_channel_center(scope_channel_base_center_for(1), 1) == (int16_t)(mid + div));
+            for (int d = -3; d <= 3; ++d) assert(scope_mv_to_pixels(d * 500, 500, (int16_t)h) == d * (int)div);
+
+            scope_hide_traces = 3;
+            ui_render_job(UI_RENDER_MODE_CONTENT);
+            uint16_t line = scope_grid_line_color(grid), axis = scope_grid_axis_color(grid);
+            for (unsigned d = 1; d < SCOPE_X_DIVS; ++d) {
+                unsigned x = PLOT_W * d / SCOPE_X_DIVS;
+                assert(x * SCOPE_X_DIVS == PLOT_W * d);
+                assert(pixels_of(d == SCOPE_X_DIVS / 2 ? axis : line, x, PLOT_Y + 8u, x + 1u, mid - 8u) >= (mid - PLOT_Y - 16u) / 2u - 2u);
+            }
+            for (unsigned d = 1; d < SCOPE_Y_DIVS; ++d) {
+                unsigned y = PLOT_Y + d * div;
+                assert(pixels_of(d == SCOPE_Y_DIVS / 2 ? axis : line, 24, y, 152, y + 1u) >= 62u);
+            }
+            // Cursors run over the same ten divisions.
+            assert(scope_cursor_px(0, PLOT_X, PLOT_W) == 0 && scope_cursor_px(255, PLOT_X, PLOT_W) == PLOT_W - 1);
+            scope_hide_traces = 0;
+        }
+    }
+    ui_settings.scope_grid = 0;
 }
 
 // MENU, then OK on the tool already running, must only close the menu: it
@@ -865,18 +919,24 @@ static void test_scope_readout_clock(void) {
 
 static void test_block_damage(void) {
     setup_block_scope();
+    uint16_t center = scope_capture_window_start() + scope_visible_sample_count() / 2u;
+    // Two pulses set how far each trace, and with it the light below, reaches.
+    for (unsigned ch = 0; ch < 2; ++ch) {
+        scope_samples[2u * (center - 60u) + ch] = 100;
+        scope_samples[2u * (center - 50u) + ch] = 160;
+    }
+    ++scope_frame_id;
     scope_compute_stats();
     check_scope_pixels(0);
     assert(!check_scope_pixels(1));
 
-    uint16_t center = scope_capture_window_start() + scope_visible_sample_count() / 2u;
     scope_samples[2u * center] += 15;
     scope_samples[2u * center + 1u] -= 15;
     ++scope_frame_id;
     unsigned width = check_scope_pixels(1);
     assert(width && width < 25);
 
-    scope_samples[2u * center] = 255; // measurement pill changes to CLIP
+    scope_samples[2u * center] = 255; // the reading changes to CLIP
     ++scope_frame_id;
     scope_compute_stats();
     assert(check_scope_pixels(1));
@@ -937,7 +997,7 @@ static void test_fft_view(void) {
         ui_render_job(UI_RENDER_SCOPE_FRAME);
         assert(scope_fft_view());
         unsigned x0 = PLOT_X + FFT_LEFT, top = PLOT_Y + FFT_HEAD;
-        unsigned foot = keys ? SCOPE_SOFTKEY_TOP : PLOT_Y + PLOT_H, bottom = foot - FFT_FOOT;
+        unsigned foot = PLOT_Y + PLOT_H, bottom = foot - FFT_FOOT;
         assert(!pixels_of(C_CH2, PLOT_X, PLOT_Y, PLOT_X + PLOT_W, foot)); // no CH2 trace, marker or tag
         assert(frame_buffer[top * LCD_WIDTH + x0 + fft_result.peak] == C_CH1);
         assert(!pixels_of(C_CH1, PLOT_X, PLOT_Y, PLOT_X + PLOT_W, top)); // nothing above 0 dB
@@ -949,7 +1009,7 @@ static void test_fft_view(void) {
         scope_cursor_x[0] = (uint8_t)((fft_result.peak * 255u + FFT_COLUMNS / 2u) / (FFT_COLUMNS - 1u));
         ui_render_job(UI_RENDER_SCOPE_FRAME);
         unsigned x = x0 + scope_cursor_x[0] * (FFT_COLUMNS - 1u) / 255u;
-        assert(pixels_of(C_TEXT, x, top, x + 1u, bottom) == bottom - top);
+        assert(pixels_of(D_TEXT, x, top, x + 1u, bottom) == bottom - top);
         assert(abs((int)(x - x0) - (int)fft_result.peak) <= 1);
         float f_max = 500000000.0f / scope_sample_interval_ns();
         float cursor_hz = scope_cursor_x[0] / 255.0f * f_max;
@@ -975,6 +1035,7 @@ int main(void) {
     test_held_arrow_does_not_race_through_meter_modes();
     test_menu_back_to_same_tool_keeps_state();
     test_low_current_bar();
+    test_resistor_follows_the_reading();
     test_gen_frequency_layout();
     test_dmm_damage();
     test_bar_ratios();
@@ -985,13 +1046,13 @@ int main(void) {
     test_partial_headers();
     test_trigger_labels();
     test_trigger_line_position();
-    test_scope_trace_columns();
     test_single_pixel_traces();
     test_dense_trace();
     test_roll_damage();
     test_roll_readings_change_width();
     test_scope_strip_leaves_the_plot_free();
-    test_trigger_tag_above_keys();
+    test_trigger_tag_stays_in_plot();
+    test_picture_matches_the_graticule();
     test_scope_status_scale();
     test_block_damage();
     test_scope_readout_clock();

@@ -124,7 +124,10 @@ static void clip_pixel(int16_t x, int16_t y, uint16_t color) {
     }
 }
 
-static void glyph_span(int16_t x, int16_t y, uint16_t n, uint16_t color) {
+// Strength of the ink, 0..16. Below 16 text only tints what is under it.
+static uint8_t text_ink = 16;
+
+static void glyph_span(int16_t x, int16_t y, uint16_t n, uint16_t fg, uint16_t bg, uint8_t alpha16) {
     int16_t x1 = (int16_t)(x + (int16_t)n - 1);
     if (y < 0 || y >= (int16_t)LCD_HEIGHT) {
         return;
@@ -140,11 +143,32 @@ static void glyph_span(int16_t x, int16_t y, uint16_t n, uint16_t color) {
     if (x > x1) {
         return;
     }
-    if (x == x1) {
-        lcd_pixel(x, y, color);
-    } else {
-        lcd_rect((uint16_t)x, (uint16_t)y, (uint16_t)(x1 - x + 1), 1, color);
+    if (alpha16 < 16u) {
+        uint16_t *p = lcd_span(y, &x, &x1);
+        if (p) {
+            for (; x <= x1; ++x, ++p) *p = gfx_blend(fg, *p, alpha16);
+            return;
+        }
+        fg = gfx_blend(fg, bg, alpha16);
     }
+    if (x == x1) {
+        lcd_pixel(x, y, fg);
+    } else {
+        lcd_rect((uint16_t)x, (uint16_t)y, (uint16_t)(x1 - x + 1), 1, fg);
+    }
+}
+
+// The next run of equal coverage in a glyph's data.
+static const uint8_t *glyph_run(const uint8_t *p, uint8_t *alpha, uint8_t *run) {
+    uint8_t code = *p++;
+    if (code & 0x80u) {
+        *alpha = (uint8_t)((code >> 2) & 0x0Fu);
+        *run = (uint8_t)((code & 0x03u) + 1u);
+    } else {
+        *alpha = (code & 0x40u) ? 15u : 0u;
+        *run = (uint8_t)((code & 0x3Fu) + 1u);
+    }
+    return p;
 }
 
 static void draw_glyph(int16_t x, int16_t y, const lcd_font_t *font, const lcd_glyph_t *g, uint16_t fg, uint16_t bg) {
@@ -155,28 +179,22 @@ static void draw_glyph(int16_t x, int16_t y, const lcd_font_t *font, const lcd_g
     int16_t gy = (int16_t)(y + g->y_off);
 
     while (i < total) {
-        uint8_t code = *p++;
         uint8_t alpha;
         uint8_t run;
-        if (code & 0x80u) {
-            alpha = (uint8_t)((code >> 2) & 0x0Fu);
-            run = (uint8_t)((code & 0x03u) + 1u);
-        } else {
-            alpha = (code & 0x40u) ? 15u : 0u;
-            run = (uint8_t)((code & 0x3Fu) + 1u);
-        }
+        p = glyph_run(p, &alpha, &run);
         if (!alpha) {
             i += run;
             continue;
         }
-        uint16_t color = gfx_blend(fg, bg, alpha == 15u ? 16u : (uint8_t)(alpha + (alpha >> 3)));
+        alpha = alpha == 15u ? 16u : (uint8_t)(alpha + (alpha >> 3));
+        alpha = (uint8_t)((alpha * text_ink + 8u) >> 4);
         while (run) {
             uint16_t col = (uint16_t)(i % g->w);
             uint16_t row = (uint16_t)(i / g->w);
             uint16_t n = (uint16_t)(g->w - col);
             if (n > run) n = run;
             // All pixels in an RLE run share a colour, including soft edges.
-            glyph_span((int16_t)(gx + col), (int16_t)(gy + row), n, color);
+            glyph_span((int16_t)(gx + col), (int16_t)(gy + row), n, fg, bg, alpha);
             i += n;
             run = (uint8_t)(run - n);
         }
@@ -342,8 +360,185 @@ void gfx_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width, uin
                 }
             }
             if (hits) {
-                lcd_pixel(px, py, gfx_blend(color, bg, hits));
+                glyph_span(px, py, 1, color, bg, hits);
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Composited effects
+// ---------------------------------------------------------------------------
+
+static uint32_t dither(int16_t x, int16_t y) {
+    static const uint8_t bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    return bayer[((unsigned)y & 3u) * 4u + ((unsigned)x & 3u)] * 16u + 8u;
+}
+
+// a = 0 keeps `under` and a = 256 gives `color`, both exactly; t is 0..255.
+static uint16_t mix(uint16_t under, uint16_t color, uint32_t a, uint32_t t) {
+    uint32_t inv = 256u - a;
+    uint32_t r = ((under >> 11) * inv + (color >> 11) * a + t) >> 8;
+    uint32_t g = (((under >> 5) & 0x3Fu) * inv + ((color >> 5) & 0x3Fu) * a + t) >> 8;
+    uint32_t b = ((under & 0x1Fu) * inv + (color & 0x1Fu) * a + t) >> 8;
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static uint8_t mark_box(int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (!lcd_collecting()) {
+        return 0;
+    }
+    if (x < 0) {
+        w += x;
+        x = 0;
+    }
+    if (y < 0) {
+        h += y;
+        y = 0;
+    }
+    if (w > 0 && h > 0) {
+        lcd_mark_dirty((uint16_t)x, (uint16_t)y, (uint16_t)w, (uint16_t)h);
+    }
+    return 1;
+}
+
+void gfx_card(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t r, uint16_t top, uint16_t bottom) {
+    if (!w || !h || mark_box(x, y, w, h)) {
+        return;
+    }
+    if (r * 2u > w) r = (uint16_t)(w / 2u);
+    if (r * 2u > h) r = (uint16_t)(h / 2u);
+    for (uint16_t row = 0; row < h; ++row) {
+        int16_t x0 = x, x1 = (int16_t)(x + (int16_t)w - 1), right = x1;
+        int16_t py = (int16_t)(y + (int16_t)row);
+        uint16_t *p = lcd_span(py, &x0, &x1);
+        uint16_t shade[4];
+        uint16_t j = row < h - 1u - row ? row : (uint16_t)(h - 1u - row);
+        if (!p) {
+            continue;
+        }
+        for (uint8_t i = 0; i < 4u; ++i) {
+            shade[i] = mix(top, bottom, h > 1u ? row * 256u / (h - 1u) : 0u, dither(i, py));
+        }
+        // Rounded ends pixel by pixel, the long middle in one go.
+        int16_t from = j < r ? (int16_t)(x + (int16_t)r) : x0, to = j < r ? (int16_t)(right - (int16_t)r) : x1;
+        while (x0 <= x1) {
+            if (x0 >= from && x0 <= to) {
+                int16_t end = to < x1 ? to : x1;
+                for (; x0 <= end; ++x0) *p++ = shade[x0 & 3];
+            } else {
+                uint16_t i = (uint16_t)(x0 - x < right - x0 ? x0 - x : right - x0);
+                *p = gfx_blend(shade[x0 & 3], *p, corner_coverage(r, i, j));
+                ++p;
+                ++x0;
+            }
+        }
+    }
+}
+
+void gfx_fade(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t color, uint16_t a0, uint16_t a1) {
+    if (!w || !h || mark_box(x, y, w, h)) {
+        return;
+    }
+    for (uint16_t row = 0; row < h; ++row) {
+        int16_t x0 = x, x1 = (int16_t)(x + (int16_t)w - 1), py = (int16_t)(y + (int16_t)row);
+        uint32_t a = (uint32_t)(a0 + ((int32_t)a1 - a0) * row / (h > 1u ? h - 1 : 1));
+        uint16_t *p = lcd_span(py, &x0, &x1);
+        for (; p && x0 <= x1; ++x0, ++p) *p = mix(*p, color, a, dither(x0, py));
+    }
+}
+
+void gfx_glow(int16_t cx, int16_t cy, uint16_t rx, uint16_t ry, uint16_t color, uint16_t alpha) {
+    if (!rx || !ry || mark_box(cx - rx, cy - ry, 2 * rx + 1, 2 * ry + 1)) {
+        return;
+    }
+    uint32_t kx = 65536u / ((uint32_t)rx * rx), ky = 65536u / ((uint32_t)ry * ry);
+    for (int16_t dy = (int16_t)-(int16_t)ry; dy <= (int16_t)ry; ++dy) {
+        int16_t py = (int16_t)(cy + dy), x0 = (int16_t)(cx - (int16_t)rx), x1 = (int16_t)(cx + (int16_t)rx);
+        uint32_t qy = (uint32_t)(dy * dy) * ky;
+        uint16_t *p = lcd_span(py, &x0, &x1);
+        for (; p && x0 <= x1; ++x0, ++p) {
+            uint32_t q = qy + (uint32_t)((x0 - cx) * (x0 - cx)) * kx;
+            if (q >= 65536u) continue;
+            q = (65536u - q) >> 8;
+            *p = mix(*p, color, alpha * q * q >> 16, dither(x0, py));
+        }
+    }
+}
+
+void gfx_mix_pixel(int16_t x, int16_t y, uint16_t color, uint16_t alpha) {
+    int16_t x1 = x;
+    uint16_t *p = lcd_span(y, &x, &x1);
+    if (p) *p = mix(*p, color, alpha, 128u);
+}
+
+void gfx_mix_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color, uint16_t alpha) {
+    int16_t dx = (int16_t)(x1 - x0), dy = (int16_t)(y1 - y0);
+    int16_t ax = dx < 0 ? (int16_t)-dx : dx, ay = dy < 0 ? (int16_t)-dy : dy;
+    int16_t n = ax > ay ? ax : ay;
+    if (mark_box(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, ax + 1, ay + 1)) {
+        return;
+    }
+    for (int16_t i = 0; i <= n; ++i) {
+        gfx_mix_pixel((int16_t)(x0 + (n ? (dx * i * 2 + n) / (2 * n) : 0)),
+                      (int16_t)(y0 + (n ? (dy * i * 2 + n) / (2 * n) : 0)), color, alpha);
+    }
+}
+
+int16_t gfx_text_glow(int16_t x, int16_t y, const lcd_font_t *font, const char *text, uint16_t fg) {
+    static const int8_t spill[][3] = {{-3, 0, 1}, {3, 0, 1}, {0, -3, 1}, {0, 3, 1}, {-1, -1, 2}, {1, 1, 2}, {-1, 1, 2}, {1, -1, 2}};
+    if (!lcd_collecting()) {
+        for (uint8_t i = 0; i < sizeof(spill) / sizeof(spill[0]); ++i) {
+            text_ink = (uint8_t)spill[i][2];
+            gfx_text((int16_t)(x + spill[i][0]), (int16_t)(y + spill[i][1]), font, text, fg, fg);
+        }
+        text_ink = 16;
+    }
+    return gfx_text(x, y, font, text, fg, fg);
+}
+
+int16_t gfx_text_shadow(int16_t x, int16_t y, const lcd_font_t *font, const char *text, uint16_t fg) {
+    if (!lcd_collecting()) {
+        text_ink = 9;
+        for (int8_t d = -1; d <= 1; d = (int8_t)(d + 2)) {
+            gfx_text((int16_t)(x + d), y, font, text, 0, 0);
+            gfx_text(x, (int16_t)(y + d), font, text, 0, 0);
+        }
+        text_ink = 16;
+    }
+    return gfx_text(x, y, font, text, fg, 0);
+}
+
+int16_t gfx_text_caps(int16_t x, int16_t y, const lcd_font_t *font, const char *text, uint16_t fg) {
+    char one[4] = {0};
+    while (*text) {
+        const char *start = text;
+        uint8_t n = 0;
+        utf8_next(&text);
+        while (start < text) one[n++] = *start++;
+        one[n] = 0;
+        if (one[0] >= 'a' && one[0] <= 'z') one[0] = (char)(one[0] - 32);
+        x = (int16_t)(gfx_text(x, y, font, one, fg, fg) + 1);
+    }
+    return x;
+}
+
+void gfx_text_mask(const lcd_font_t *font, const char *text, uint8_t *mask, uint16_t w, uint16_t h) {
+    int16_t x = 0;
+    for (uint32_t i = 0; i < (uint32_t)w * h; ++i) mask[i] = 0;
+    while (*text) {
+        const lcd_glyph_t *g = find_glyph(font, utf8_next(&text));
+        if (!g) continue;
+        const uint8_t *p = font->data + g->offset;
+        uint32_t total = (uint32_t)g->w * g->h;
+        for (uint32_t i = 0; i < total;) {
+            uint8_t alpha, run;
+            p = glyph_run(p, &alpha, &run);
+            for (; run; --run, ++i) {
+                int32_t mx = x + g->x_off + (int32_t)(i % g->w), my = g->y_off + (int32_t)(i / g->w);
+                if (alpha && mx >= 0 && my >= 0 && mx < w && my < h) mask[my * w + mx] = alpha;
+            }
+        }
+        x = (int16_t)(x + g->advance);
     }
 }
