@@ -18,9 +18,12 @@
     </div>
   </div>
   <p class="resumen" id="resumen" aria-hidden="true"></p>
-  <button class="tecla icono" id="pantalla-completa" aria-label="Pantalla completa" title="Pantalla completa (F)">
-    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-  </button>
+  <div class="derecha">
+    <p class="usb" id="usb" hidden></p>
+    <button class="tecla icono" id="pantalla-completa" aria-label="Pantalla completa" title="Pantalla completa (F)">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </div>
 </header>
 
 <main class="centro">
@@ -124,7 +127,7 @@
         <div role="radiogroup" aria-label="Flanco"><button class="tecla" role="radio" data-o="RISE" aria-label="Subida"><svg viewBox="0 0 24 16"><path d="M2 14h5c3 0 7-12 10-12h5"/></svg></button><button class="tecla" role="radio" data-o="FALL" aria-label="Bajada"><svg viewBox="0 0 24 16"><path d="M2 2h5c3 0 7 12 10 12h5"/></svg></button></div>
       </div>
     </div>
-    <p class="nota falta-r5">Para manejar desde aquí el disparo, el acoplamiento y la sonda, carga en el equipo el firmware r5.</p>
+    <p class="nota falta-r5">Para manejar desde aquí el disparo, el acoplamiento y la sonda, hace falta el firmware r6 en el equipo.</p>
   </section>
 
   <section class="controles" id="panel-gen" role="tabpanel" aria-labelledby="tab-gen" hidden>

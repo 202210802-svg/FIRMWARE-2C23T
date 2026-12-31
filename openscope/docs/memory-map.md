@@ -125,8 +125,26 @@ With 224 KiB of SRAM enabled, only the first 128 KiB of flash
 beyond run at 0.4 times the speed ([Artery FAQ0069](https://www.arterychip.com/download/FAQ/FAQ0069_Zero_wait_and_Non-zero%20wait_EN_V2.0.1.pdf)).
 `linker.ld` therefore places everything that runs for every picture first: the
 drawing code, the scope's sampling and measurements, and the fonts of the
-readings. The link fails if that group (up to `__fast_end`) grows past
-`0x08020000`. Menus, settings, updates and the FPGA image come last.
+readings (up to `__fast_end`). Next come the code that erases and programs the
+flash and every interrupt handler, with all they call and read (up to
+`__quiet_end`). The larger fonts lie across `0x08020000`, and the menus, the
+rest of the settings and updates, and the FPGA image come last.
+
+The middle group is there for safety, not for speed. Artery's errata sheet
+([ES0002](https://www.arterychip.com/download/Errata/ES0002_AT32F403A_407_Errata_Sheet_EN_V2.0.10.pdf),
+"Erasing NZW during code execution causes program exception") says that erasing
+flash beyond `0x08020000` breaks what the CPU fetches from there meanwhile. The
+settings and the update staging area are up there, and staging leaves the
+interrupts on. r4 and r5 had moved these functions beyond the border, which the
+original firmware never did, and r5 did not start on a real HW4.0 device. r6
+only moves them back and does start, which points to this without proving it.
+
+`tools/check_zero_wait.py` runs as part of the `.bin` rule. It disassembles the
+image, follows every call from the interrupt vectors, `settings_write` and
+`fw_sector_commit`, and stops the build if a function or a constant they need
+is beyond the border, or if an instruction lies across it. The link also fails
+if `__quiet_end` passes `0x08020000`. On the older boards the image starts 4 KiB
+later, so there the multimeter's drawing is left in the slower part.
 
 ## RAM cost of staging
 

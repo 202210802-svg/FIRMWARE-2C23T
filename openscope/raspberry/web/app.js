@@ -21,6 +21,13 @@ const ONDAS = [[0, 'Seno'], [1, 'Cuadrada'], [13, 'Triangular'], [2, 'Rampa'], [
   [10, 'Multitono'], [11, 'Pulso'], [12, 'Lorentz']];
 const CON_CICLO = [1, 11, 13], SIN_FRECUENCIA = [9, 14];
 
+// Quien habla con el equipo. En la version para PC no hay Raspberry: lo hace pc.js, que va delante.
+const servidor = window.servidorLocal || {
+  eventos: () => new EventSource('/api/eventos'),
+  pedir: (ruta, opciones) => fetch(ruta, opciones),
+  archivo: (nombre, coma) => `/api/registros/${nombre}?coma=${+coma}`,
+};
+
 // --- Lo que se recuerda en este navegador ------------------------------------
 
 const gusto = Object.assign({
@@ -62,7 +69,7 @@ const redondo = (v, unidad) => { // 0.0005 -> "500 µs"
 
 async function pedir(ruta, datos) {
   try {
-    const r = await fetch(ruta, {method: 'POST', headers: {'X-2C23T': '1'}, body: JSON.stringify(datos)});
+    const r = await servidor.pedir(ruta, {method: 'POST', headers: {'X-2C23T': '1'}, body: JSON.stringify(datos)});
     return r.ok;
   } catch { return false; }
 }
@@ -80,7 +87,7 @@ const detenido = () => equipo && equipo.connected && equipo.scope.run === false;
 // --- Eventos del servidor -----------------------------------------------------------
 
 function conectar() {
-  const fuente = new EventSource('/api/eventos');
+  const fuente = servidor.eventos();
   fuente.onopen = () => { enlace = 'bien'; pintarEstado(); };
   fuente.onerror = () => { enlace = 'roto'; pintarEstado(); };
   fuente.addEventListener('estado', e => recibirEstado(JSON.parse(e.data)));
@@ -132,7 +139,7 @@ async function buscarCaptura() {
   buscando = Date.now() + 2500;
   const base = cuadro;
   try {
-    const r = await fetch('/api/captura');
+    const r = await servidor.pedir('/api/captura');
     if (!r.ok) return;
     const c = await r.json();
     if (!detenido()) return;
@@ -903,7 +910,7 @@ function pintarGenerador(vivo) {
 let avisoMultimetro = 0;
 function pintarEstado() {
   const e = equipo;
-  let texto, clase = 'mal', titulo = '', cuerpo = '', boton = '';
+  let texto, clase = 'mal', titulo = '', cuerpo = '', boton = '', alPulsar = () => orden('pantalla');
   if (enlace !== 'bien') {
     texto = enlace === 'roto' ? 'Sin conexión' : 'Conectando';
     if (enlace === 'roto') { titulo = 'Se perdió la conexión con la Raspberry'; cuerpo = 'La página vuelve sola en cuanto responda.'; }
@@ -911,7 +918,13 @@ function pintarEstado() {
     texto = 'Sin equipo';
     if (e && e.problem === 'permiso') { titulo = 'La Raspberry no puede abrir el puerto USB'; cuerpo = 'Ejecuta otra vez instalar.sh y reinicia la Raspberry.'; }
     else if (e && e.problem === 'ocupado') { titulo = 'Otro programa está usando el equipo'; cuerpo = 'Cierra el otro programa que tenga abierto el puerto USB del 2C23T.'; }
-    else { titulo = 'Conecta el 2C23T'; cuerpo = 'Enciéndelo y únelo a la Raspberry con un cable USB de datos. La onda aparece sola.'; }
+    else if (e && e.problem === 'navegador') { titulo = 'Abre esta página con Chrome o Edge'; cuerpo = 'Este navegador no puede leer el puerto USB del 2C23T.'; }
+    else if (servidor.pc) {
+      titulo = servidor.usb.cortes.length ? 'Se cortó el USB' : 'Conecta el 2C23T';
+      cuerpo = servidor.usb.cortes.length ? 'La onda vuelve sola en cuanto la PC vea otra vez el equipo. Si no vuelve, pulsa Conectar.' :
+        'Enciéndelo sin tocar MENU, únelo a esta PC con un cable USB de datos, pulsa Conectar y elige el 2C23T en la lista.';
+      boton = 'Conectar'; alPulsar = servidor.elegir;
+    } else { titulo = 'Conecta el 2C23T'; cuerpo = 'Enciéndelo y únelo a la Raspberry con un cable USB de datos. La onda aparece sola.'; }
   } else if (e.problem === 'mudo') {
     texto = 'Sin respuesta'; titulo = 'El equipo no responde';
     cuerpo = 'Comprueba que está encendido y que tiene instalado el firmware OpenScope. El firmware original no envía datos.';
@@ -931,8 +944,18 @@ function pintarEstado() {
   poner($('aviso-texto'), 'textContent', cuerpo);
   $('aviso-boton').hidden = !boton;
   poner($('aviso-boton'), 'textContent', boton);
+  $('aviso-boton').onclick = alPulsar;
+  if (servidor.pc) pintarUsb();
 }
-$('aviso-boton').onclick = () => orden('pantalla');
+// Cuantas veces se ha ido el equipo: un cable malo o una fuente floja se ven aqui.
+function pintarUsb() {
+  const {cortes, desde} = servidor.usb, n = cortes.length, t = desde ? Math.floor((Date.now() - desde) / 1000) : 0;
+  const tiempo = t < 60 ? `${t} s` : t < 3600 ? `${Math.floor(t / 60)} min` : `${Math.floor(t / 3600)} h`;
+  $('usb').hidden = !n && !desde;
+  $('usb').classList.toggle('cortado', n > 0);
+  poner($('usb'), 'textContent', n ? `USB: ${n} ${n === 1 ? 'corte' : 'cortes'}` : `USB sin cortes, ${tiempo}`);
+  poner($('usb'), 'title', n ? 'Se cortó a las ' + cortes.slice(-10).map(c => new Date(c).toLocaleTimeString('es', {hour12: false})).join(', ') : 'Desde que se conectó');
+}
 setInterval(pintarEstado, 1000);
 
 // --- Fila de teclas ------------------------------------------------------------------------------------------------
@@ -1064,16 +1087,17 @@ function pintarRegistro() {
   $('tecla-guardar').classList.toggle('activa', a);
   $('tecla-guardar').classList.toggle('rojo', a);
   poner($('tecla-guardar').querySelector('span'), 'textContent', a ? `Registrando: ${registro.filas}` : 'Guardar');
-  poner($('registro-texto'), 'textContent', a ? `Van ${registro.filas} mediciones. Sigue aunque cierres esta página.` :
-    'Anota las mediciones de los dos canales en un archivo de la Raspberry.');
+  poner($('registro-texto'), 'textContent', a ? `Van ${registro.filas} mediciones. ` + (servidor.pc ? 'No cierres esta página hasta terminar.' : 'Sigue aunque cierres esta página.') :
+    'Anota las mediciones de los dos canales en un archivo' + (servidor.pc ? '. Descárgalo antes de cerrar la página.' : ' de la Raspberry.'));
 }
 async function pintarArchivos() {
   try {
-    const lista = await (await fetch('/api/registros')).json();
+    const lista = await (await servidor.pedir('/api/registros')).json();
     $('archivos').replaceChildren(...lista.map(f => {
       const li = document.createElement('li'), a = document.createElement('a'), p = document.createElement('small');
       const [, d, h] = f.nombre.match(/-(\d{8})-(\d{6})/);
-      a.href = `/api/registros/${f.nombre}?coma=${+gusto.coma}`;
+      a.href = servidor.archivo(f.nombre, gusto.coma);
+      a.download = f.nombre;
       a.append(`${d.slice(6)}/${d.slice(4, 6)}/${d.slice(0, 4)} ${h.slice(0, 2)}:${h.slice(2, 4)}:${h.slice(4)}`, p);
       p.textContent = f.bytes < 1e6 ? `${Math.max(1, Math.round(f.bytes / 1000))} kB` : `${(f.bytes / 1e6).toFixed(1)} MB`;
       li.append(a);

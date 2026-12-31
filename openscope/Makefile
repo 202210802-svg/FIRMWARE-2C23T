@@ -1,5 +1,5 @@
 PROJECT := f2c23t_hello
-VERSION ?= v2026.12.10-r5
+VERSION ?= v2026.12.10-r6
 BUILD_ROOT ?= build
 BUILD ?= $(BUILD_ROOT)
 DIST ?= dist
@@ -124,6 +124,7 @@ $(BUILD_ROOT)/tests/fpga-unpack: tests/fpga_unpack.c src/fpga_bitstream.h
 
 test: $(HOST_TEST_BINS) $(BUILD_ROOT)/tests/ring-trigger $(BUILD_ROOT)/tests/fpga-unpack
 	python3 tests/flash_layout.py
+	python3 tests/zero_wait.py
 	python3 tests/iap_flash_mac.py
 	python3 tests/fpga_pack.py $(BUILD_ROOT)/tests/fpga-unpack
 	python3 tests/ring_fabric.py
@@ -261,6 +262,7 @@ $(BUILD)/linker.ld: linker.ld $(BUILD)/compile.flags
 	sed \
 		-e 's/ORIGIN = 0x08008000/ORIGIN = $(APP_BASE)/' \
 		-e 's/LENGTH = 224K/LENGTH = $(APP_FLASH_SIZE)/' \
+		$(if $(filter 1,$(HW_TARGET_HW40)),,-e '/HW4.0 \*\/$$/d') \
 		$< > $@
 
 $(BUILD)/%.o: src/%.c
@@ -288,7 +290,8 @@ $(BUILD)/fpga_packed.o: $(BUILD)/fpga_packed.c src/fpga_bitstream.h
 $(BUILD)/$(PROJECT).elf: $(OBJS) $(BUILD)/linker.ld $(LLD_DIR)/ld.lld
 	$(CLANG) $(LDFLAGS) $(OBJS) -o $@
 
-$(BUILD)/$(PROJECT).bin: $(BUILD)/$(PROJECT).elf tools/elf2bin.py tools/check_layout.py
+$(BUILD)/$(PROJECT).bin: $(BUILD)/$(PROJECT).elf tools/elf2bin.py tools/check_layout.py tools/check_zero_wait.py
+	python3 tools/check_zero_wait.py $<
 	python3 tools/elf2bin.py $< $@ $(APP_BASE)
 	python3 tools/check_layout.py $@ $(APP_BASE) $(APP_FLASH_SIZE) $(FW_STAGE_BASE)
 

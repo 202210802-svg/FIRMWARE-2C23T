@@ -6,6 +6,7 @@ With `make virtual-device` done before, the last group also talks to the real
 firmware, running on this computer behind a pseudo-terminal.
 """
 
+import csv
 import http.client
 import json
 import math
@@ -13,6 +14,7 @@ import os
 import pty
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import demo  # noqa: E402
+import hacer_pc  # noqa: E402
 import link  # noqa: E402
 import measure  # noqa: E402
 import server  # noqa: E402
@@ -369,6 +372,74 @@ class Firmware(unittest.TestCase):
         time.sleep(0.5)
         n = self.link.frame_seq
         until(lambda: self.link.state["mode"] == "SCOPE" and self.link.frame_seq > n + 2)
+
+NODE = shutil.which("node")
+
+
+@unittest.skipUnless(NODE, "node")
+class Pc(unittest.TestCase):
+    """The page for a PC, where web/pc.js takes the place of this server."""
+
+    def node(self, *args, stdin=None):
+        run = subprocess.run([NODE, os.path.join(HERE, "pc.js"), *args], input=stdin, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
+    def test_same_readings(self):
+        r = random.Random(5)
+        cases = [[[128] * 250, 0.01, 1e-5, 0], [[0, 255] * 125, 0.01, 1e-5, 0]]
+        for _ in range(300):
+            period, size, noise = r.uniform(3, 400), r.uniform(1, 140), r.choice((0, 0.3, 3))
+            f = r.choice((math.sin, lambda x: 1 if x % 6.283 < 2 else -0.4, lambda x: x % 6.283 / 3.14 - 1,
+                          lambda x: max(-1, min(1, 4 * math.sin(x)))))
+            raw = [min(max(int(size * f(6.283 * i / period) + 128 + r.gauss(0, noise)), 0), 255) for i in range(250)]
+            cases.append([raw, r.uniform(1e-4, 1), 10 ** r.uniform(-9, 0), r.choice((0, 0, 3, 1000))])
+        for case, got in zip(cases, self.node("measure", stdin=json.dumps(cases))):
+            wanted = measure.measure(bytes(case[0]), *case[1:])
+            self.assertEqual(wanted.keys(), got.keys())
+            for name, value in wanted.items():
+                if value is None or isinstance(value, bool):
+                    self.assertEqual(value, got[name], name)
+                else:
+                    self.assertAlmostEqual(value, got[name], delta=abs(value) * 1e-9 + 1e-15, msg=name)
+
+    def test_one_file(self):
+        html = hacer_pc.page()
+        self.assertIsNone(re.search(r"""(?:src|href)=["'](?!data:)|url\((?!data:)|@import""", html.split("<script>")[0]))
+        self.assertEqual(html.count("<script>"), 2)
+        self.assertLess(html.index("window.servidorLocal = "), html.index("const servidor = "))
+
+    @unittest.skipUnless(os.path.exists(VIRTUAL), "make virtual-device")
+    def test_real_firmware(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "device")
+            device = subprocess.Popen([VIRTUAL, path], stdout=subprocess.DEVNULL)
+            try:
+                until(lambda: os.path.exists(path))
+                with open(path, "rb+", buffering=0) as raw:
+                    tty.setraw(raw)
+                    out = self.node("talk", path)
+            finally:
+                device.kill()
+                device.wait()
+        self.assertEqual((out["first"]["mode"], out["first"]["problem"]), ("SCOPE", None))
+        scope, ch = out["changed"]["scope"], out["changed"]["ch"]
+        self.assertEqual((scope["tb"], scope["edge"], ch[0]["vdiv"], ch[1]["x10"]), (11, "FALL", 6, True))
+        self.assertAlmostEqual(scope["level"], 1.5, delta=0.09)
+        self.assertAlmostEqual(out["vpp"], 3.3, delta=0.25)
+        rows = list(csv.reader(out["csv"].lstrip("\ufeff").splitlines(), delimiter=";"))
+        self.assertEqual(rows[0][:5], ["fecha", "segundos", "tiempo_div_s", "ch1_v_div", "ch1_freq"])
+        self.assertGreaterEqual(len(rows), 6)
+        self.assertEqual({len(row) for row in rows}, {21})
+        self.assertEqual(rows[1][2], "0,0002")
+        self.assertAlmostEqual(float(rows[1][5].replace(",", ".")), 3.3, delta=0.25)
+        # The capture behind the stopped screen shows the same signal.
+        record, frame = out["record"], out["frame"]
+        self.assertEqual(len(record["ch"][0]["raw"]), 2 * 2048)
+        self.assertAlmostEqual(record["ch"][0]["scale"], frame["ch"][0]["scale"], delta=1e-9)
+        self.assertEqual(out["bad"], "fuera de rango")
+        self.assertEqual(out["gone"], ["cable", 1])
+        self.assertEqual(out["back"], [out["first"]["version"], 2])
 
 
 if __name__ == "__main__":

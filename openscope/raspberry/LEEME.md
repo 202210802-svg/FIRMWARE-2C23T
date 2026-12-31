@@ -4,7 +4,7 @@ Osciloscopio y generador en grande, en el navegador. El 2C23T manda las medidas 
 
 ## Instalar
 
-Hace falta el firmware **r5** en el 2C23T. Con r3 o r4 la página funciona, pero solo con los controles básicos.
+Hace falta el firmware **r6** en el 2C23T. Con r3 la página funciona, pero solo con los controles básicos.
 
 **Desde Windows, por la red:** activa SSH en la Raspberry (Preferencias, Configuración, Interfaces), haz doble clic en `enviar-a-raspberry.bat` y escribe tu usuario y tu clave de la Raspberry.
 
@@ -20,6 +20,12 @@ Al terminar, el instalador muestra la dirección de la página. Normalmente es:
 - En el celular o la PC: `http://192.168.1.50:8080`
 
 La página arranca sola cada vez que se enciende la Raspberry. No necesita internet.
+
+## Usarla en la PC, sin Raspberry
+
+Abre `osciloscopio-pc.html` con doble clic en Chrome o Edge, conecta el 2C23T encendido, pulsa **Conectar** y elígelo en la lista. Es la misma pantalla en un solo archivo y no instala nada. Arriba a la derecha cuenta los cortes del USB: si sube sin que toques el cable, prueba otro cable u otro puerto.
+
+El archivo se crea con `python3 hacer_pc.py osciloscopio-pc.html`.
 
 ## Usar
 

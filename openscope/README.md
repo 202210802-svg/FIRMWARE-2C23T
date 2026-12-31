@@ -1,12 +1,12 @@
 # F2C23T Custom Firmware
 
-> **Modified version (r5), December 2026.** Based on
+> **Modified version (r6), December 2026.** Based on
 > [OpenScope-2C23T](https://github.com/rosenrot00/OpenScope-2C23T) v2026.12.10, GPL-3.0. Changes: a new look for every
 > screen, an oscilloscope that uses the full width with a 10×8 graticule and three backgrounds, components drawn next to
 > the multimeter's reading (a resistor shows the colour code of the measured value), a trigger level in steps that
 > follow V/div, an FFT view of its own in dB, measurements as plain text on the picture, drawing that takes a fraction
 > of the time (up to about 40 pictures a second), and USB commands that let a Raspberry Pi show and control the scope.
-> r3 runs on an HW4.0 device; r4 and r5 have been tested on a PC only.
+> r3 and r6 run on an HW4.0 device. r5 did not start on that device, so do not load r4 or r5; r6 replaces them (see [the fast part of the flash](docs/memory-map.md#the-fast-part-of-the-flash)).
 
 Custom firmware for the F2C23T handheld multimeter, oscilloscope, and signal generator.
 
